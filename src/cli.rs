@@ -162,7 +162,7 @@ const START: Cmd = Cmd {
     examples: &["start run example.com --for 8h --interval 5s --report C:\\Temp\\trace.csv"],
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the run has begun (or waits for --from). The host is looked up by start itself: a name that does not resolve is answered at once (not_found).",
     notes: &[
-        "A background copy of VibeTrace-cli.exe does the trace (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. Run files live in the app's runs folder (or at start's --out) and go after 30 days.",
+        "A background copy of VibeTrace-cli.exe does the trace (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. While the run goes on its file is replaced whole now and then: a reader that finds it missing for an instant should try once more. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibeTrace's own runs folder (or at its data folder) refuses every background run (state link).",
         "One background run goes on at a time: while it does, start is refused with error busy (state cap) and the live run's id in error.items. The cap counts background runs only; a foreground run is bounded by its own --for.",
         "A background run's --report file is written when it ends, through a temporary file inside its own folder (a run killed mid-write can leave a ~<hex>.tmp there), never replacing a file unless --overwrite was given.",
     ],
@@ -207,6 +207,8 @@ const DETACHED: Cmd = Cmd {
 const STATES: &[&str] = &[
     "no_such_host", "no_address", "lookup_failed", "special_address", "cannot_probe", "report_failed", "not_finished", "not_run_file", "ended_unfinished", "waiting", "running", "done", "stopped", "failed", "gone", "cap", "live_run", "relative_place", "bad_body", "bad_name", "bad_config",
     "bad_settle", "ended_at_start", "lock_broken", "slot_broken", "moved", "needs_admin", "not_begun", "not_ended", "not_ours", "not_prepared", "other_build", "pending", "place_refused", "place_unpinned", "record_broken",
+    // A runs folder the run machinery refuses answers the guard's walk words (`guard::WALK_STATES`).
+    "network", "odd_name", "placeholder", "too_deep",
 ];
 
 /// VibeTrace's command line as `cli_core` takes it.
@@ -651,7 +653,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
         ("run", Some(_)) => start_run(call, svc),
         ("status", _) => status(&p.args[0], svc),
         ("stop", _) => return stop(p.arg_str(0).ok().flatten().unwrap_or_default(), svc),
-        ("runs", _) => Ok(runs(p.number("--limit").map_or(20, |n| n as usize), svc)),
+        ("runs", _) => runs(p.number("--limit").map_or(20, |n| n as usize), svc),
         _ => return Outcome { result: None, error: None },
     };
     match r {
@@ -2322,11 +2324,13 @@ fn stop_said(state: Option<&str>) -> String {
     }
 }
 
-fn runs(limit: usize, svc: &Services) -> J {
+/// The runs, newest first. A runs folder the machinery refuses (a link at it or at the data
+/// folder, a share, ...) is that refusal, never "no runs"; one simply not there is no runs.
+fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
     let cfg = svc.runs_config();
     let mut going = 0;
     let host = RunHost { svc };
-    let listing = cli_runs::list(&cfg, &host, limit, |id, file, run, held| {
+    let listing = cli_runs::list_checked(&cfg, &host, limit, |id, file, run, held| {
         // A going run whose copy is gone is settled as it is listed (`settle_dead`: failed).
         let rewritten = run.stale(held) && run.pid.is_some() && matches!(settle_dead(&cfg, &host, id), Some(cli_runs::Settle::Rewritten(_)));
         let run = if rewritten { cli_runs::read_run(&cfg, &host, file).ok()? } else { run };
@@ -2337,7 +2341,7 @@ fn runs(limit: usize, svc: &Services) -> J {
         r.host_in_summary = guard::inside_by_text(&shown, &[svc.runs()]);
         let summary = r.summary(&r.path_view());
         Some(obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => r.host.as_str(), "address" => r.address.map(|a| a.to_string()), "summary" => summary })
-    });
+    })?;
     let skipped = match listing.skipped {
         0 => String::new(),
         1 => ", 1 file skipped (not a VibeTrace run file)".to_string(),
@@ -2348,5 +2352,5 @@ fn runs(limit: usize, svc: &Services) -> J {
         (_, 0) => format!("No runs listed{skipped}."),
         (t, n) => format!("{t} run{}; the newest {n} listed, {going} of them going on{skipped}.", if t == 1 { "" } else { "s" }),
     };
-    J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(listing.total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))])
+    Ok(J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(listing.total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))]))
 }
