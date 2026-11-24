@@ -106,18 +106,28 @@ pub fn is_private(ip: IpAddr) -> bool {
                 || o[0] >= 240
                 || (o[0] == 100 && (o[1] & 0xc0) == 64)
                 || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
         }
         IpAddr::V6(a) => {
             if let Some(v4) = a.to_ipv4_mapped() {
                 return is_private(IpAddr::V4(v4));
             }
             let s = a.segments();
+            // Ranges that carry an IPv4 address inside (NAT64 64:ff9b::/96 and its local-use
+            // 64:ff9b:1::/48, 6to4 2002::/16, Teredo 2001::/32, IPv4-compatible ::/96) may carry a
+            // private one: none is taken as a public address. Site-local fec0::/10 is the old
+            // unique-local.
             a.is_loopback()
                 || a.is_unspecified()
                 || a.is_multicast()
                 || (s[0] == 0x2001 && s[1] == 0x0db8)
                 || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
                 || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] == 0x0064 && s[1] == 0xff9b && (s[2..6] == [0, 0, 0, 0] || s[2] == 1))
+                || s[0] == 0x2002
+                || (s[0] == 0x2001 && s[1] == 0)
+                || s[..6] == [0, 0, 0, 0, 0, 0]
         }
     }
 }

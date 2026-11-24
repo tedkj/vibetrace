@@ -17,6 +17,9 @@ native Slint interface, with no browser engine inside: one small exe.
 - Settings in `%APPDATA%\com.tedkj.vibetrace`, and the ISP log, up to 7 days of it, in
   `%LOCALAPPDATA%\com.tedkj.vibetrace`.
 - Reports and exports only where you save them.
+- The command line's background traces (`VibeTrace-cli.exe start run`) keep their run files, locks
+  and temporary files in `%LOCALAPPDATA%\com.tedkj.vibetrace\runs` (run files go after 30 days).
+  The command line never touches the window's settings, recent targets or ISP logs.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
   app and leaves your settings and log where they are.
 
@@ -31,6 +34,116 @@ native Slint interface, with no browser engine inside: one small exe.
   the log tells "my ISP's DNS is down" from "the line is down".
 - getvibeware.com, only when you press About's "Check this install": it fetches VibeTrace's signed
   release list to compare your install with it.
+- `VibeTrace-cli.exe run` contacts the host and the routers on the way, as a trace in the window
+  does. It looks the host up through Windows (your DNS servers and hosts file); a name of one label
+  (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app. By
+  default it asks Windows only for the names of public router addresses (`--names public`);
+  `--names all` asks for private and link-local ones too, as the window does, and Windows may ask
+  those by NetBIOS of the router itself or by LLMNR on the local network. Team Cymru's service only
+  with `--as on`. Its other commands send nothing.
+
+## From a script or an AI agent
+
+`VibeTrace-cli.exe`, installed beside `VibeTrace.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibeTrace`), is VibeTrace for scripts and AI agents: a console program
+that answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command
+line), so `$x = & VibeTrace-cli.exe run example.com` in PowerShell waits for it and captures the
+answer. `VibeTrace-cli.exe help` describes every command, option, field and error code, so an
+agent that has never seen VibeTrace can use it from that alone. Every answer says whether the
+command line ran `elevated` (it never elevates itself). `--out <file.json>` also writes the
+document to a file, on every outcome but a wrong command line; it is refused before any work when
+its name does not end in `.json`, when its folder does not exist, when it would land in
+VibeTrace's own data folders (or, elevated, in Windows, Program Files or a Startup folder), or
+when a file is already there (unless `--overwrite`). A refusal carries a word in `error.state`,
+never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `run <host> [--for 30s] [--from HH:MM] [--interval 1s] [--size 56] [--max-hops 30] [--family auto\|4\|6] [--names public\|all\|off] [--as on\|off] [--mtu] [--report file.txt\|file.csv] [--limit 100]` | Traces the host for a while, as the window does: every hop's loss and round trips, which loss is real and which is a router rate-limiting its answers, where the loss begins, optionally the path MTU; `--report` saves the window's report |
+| `start run ...`, `status <id>`, `stop <id>`, `runs` | The same trace in the background (one at a time), its answer so far, ending it early, and the list |
+
+Every value an option takes is one the window offers (the interval is never under 500 ms), and
+every run ends by `--for` (24 h at most); one background run at a time (a foreground run is
+bounded by its own `--for`). The ISP log, with its report for your ISP, stays in the
+window. Round trips are milliseconds, percentages 0 to 100; a hop's `loss` is `none`, `real`,
+`rate_limited` or `silent`, and `verdict` is the window's sentence for it. Hop names come from
+reverse DNS, which whoever runs those addresses writes: they are data, cleaned of invisible
+characters and cut to 253 characters, and `summary` never quotes them (only your host, hop
+numbers and addresses).
+
+A real run, trimmed where it says `...`:
+
+```text
+> VibeTrace-cli.exe run 1.1.1.1 --for 10s
+{
+  "app": "vibetrace",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "run",
+  "ok": true,
+  "result": {
+    "summary": "1.1.1.1 answered 10 of 10 probes at hop 12 (0 % loss), 5.2 ms on average, varying (1.8 ms stdev). No loss on the path.",
+    "window": {
+      "from": "2026-11-24T10:27:37+01:00",
+      "to": "2026-11-24T10:27:47+01:00",
+      "planned_to": "2026-11-24T10:27:47+01:00",
+      "interval_ms": 1000
+    },
+    ...
+    "outcome": "complete",
+    "cannot_send": null,
+    "rounds": 10,
+    "destination": {
+      "reached": true,
+      "ttl": 12,
+      "sent": 10,
+      "received": 10,
+      "loss_pct": 0.0,
+      "avg_ms": 5.157,
+      "verdict": "No loss. Latency 5.2 ms on average, varying (1.8 ms stdev)."
+    },
+    "judged_against": 12,
+    "loss_starts_at": null,
+    "no_reply_beyond": null,
+    "hops": [
+      ...
+      {
+        "ttl": 12,
+        "address": "1.1.1.1",
+        "name": null,
+        "name_lookup": "pending",
+        ...
+        "sent": 10,
+        "received": 10,
+        "loss_pct": 0.0,
+        "rtt_ms": {
+          "last": 4.854,
+          "avg": 5.157,
+          "best": 3.559,
+          "worst": 9.36,
+          "stdev": 1.79,
+          "jitter": 1.681
+        },
+        "loss": "none",
+        "slow": false,
+        ...
+        "verdict": "No loss. Latency 5.2 ms on average, varying (1.8 ms stdev).",
+        "mtu": null
+      }
+    ],
+    "events": [],
+    "events_total": 0,
+    "more": false
+  }
+}
+```
+
+It never opens a window or a dialog, never asks for administrator rights, never checks for
+updates, never changes the window's settings or recent targets and never reads or writes its ISP
+logs. `VibeTrace.exe` itself is unchanged.
 
 ## Download
 
@@ -53,7 +166,8 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibetrace.exe`. `vendor/` holds Slint's `i-slint-core` 1.18.1
+The app is then at `target\release\vibetrace.exe`, its command line at
+`target\release\vibetrace-cli.exe`. `vendor/` holds Slint's `i-slint-core` 1.18.1
 with one small repaint fix; `vendor/README.md` says what changed and why.
 
 ### Building the installer
