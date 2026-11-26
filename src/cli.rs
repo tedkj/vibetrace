@@ -124,7 +124,7 @@ const WHY_VALUES: &[&str] = &["frag_needed", "silent", "refused", "cache"];
 /// that is none of them.
 const ZONE_VALUES: &[&str] = &["computer", "router", "network", "isp-edge", "isp", "beyond", "past-edge", "destination", ""];
 
-const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, outages, unwritten } (with start run --isp only: minutes and outage records written to the run's ISP log so far, and records that could not be written; isp-report <run id> makes the report).";
+const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, held, outages, unwritten } (with start run --isp only: minute and outage records written to the run's ISP log so far, the minutes the log holds now (fewer once it was trimmed to its newest 12 MB), and records that could not be written; isp-report <run id> makes the report).";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -188,7 +188,7 @@ const START: Cmd = Cmd {
     notes: &[
         "A background copy of VibeTrace-cli.exe does the trace (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. While the run goes on its file is replaced whole now and then: a reader that finds it missing for an instant should try once more. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibeTrace's own runs folder (or at its data folder) refuses every background run (state link).",
         "At most 4 background runs go on at once (the window opens a trace per window; each run is paced exactly as one window): at the cap start is refused with error busy (state cap) and the live runs' ids in error.items. The cap counts background runs only; a foreground run is bounded by its own --for.",
-        "With --isp the run keeps the window's ISP log in its own side file in the runs folder (<id>.isp, <id>.isp<n> after the log was trimmed to its newest week or 16 MB), written a minute at a time and readable while it is written; a run that is killed keeps what was written up to its last minute. The log goes with the run's other files after 30 days. If the log cannot be begun the run does not begin (error io, state isp_failed); records that could not be written by the end make the run partial (state isp_unwritten).",
+        "With --isp the run keeps the window's ISP log in its own side file in the runs folder (<id>.isp, <id>.isp<n> after the log was trimmed to its newest week or 16 MB), written a minute at a time and readable while it is written; a run that is killed keeps what was written up to its last minute. The log goes with the run's other files after 30 days. A trimmed log is written whole under a temporary name and renamed into place, so a reader never finds an empty or half one. If the log cannot be begun the run does not begin (error io, state isp_failed); if its next part cannot be made at the cap, logging stops there and the trace goes on; records that could not be written by the end make the run partial (state isp_unwritten).",
         "A background run's --report file is written when it ends, through a temporary file inside its own folder (a run killed mid-write can leave a ~<hex>.tmp there), never replacing a file unless --overwrite was given.",
     ],
     ..core::START
@@ -1154,10 +1154,12 @@ struct Report {
     isp: Option<IspRep>,
 }
 
-/// A run's ISP log in numbers: minute and outage records written, records that could not be.
+/// A run's ISP log in numbers: minute and outage records written, the minutes the log holds now
+/// (fewer once it was trimmed to its newest 12 MB), records that could not be written.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct IspRep {
     minutes: u64,
+    held: u64,
     outages: u64,
     unwritten: u64,
 }
@@ -1567,7 +1569,7 @@ impl Report {
             v.push(("path_mtu", obj! { "started" => m.started, "done" => m.done, "probes" => m.probes, "bytes" => m.bytes, "at_least" => m.at_least, "drops" => drops, "error" => m.error.as_deref() }));
         }
         if let Some(i) = &self.isp {
-            v.push(("isp", obj! { "minutes" => i.minutes, "outages" => i.outages, "unwritten" => i.unwritten }));
+            v.push(("isp", obj! { "minutes" => i.minutes, "held" => i.held, "outages" => i.outages, "unwritten" => i.unwritten }));
         }
         J::result(self.summary(&p), v)
     }
@@ -1646,7 +1648,10 @@ impl Report {
                 1 => "1 outage record".to_string(),
                 n => format!("{n} outage records"),
             };
-            s.push_str(&format!(" The ISP log holds {minutes} and {outages}"));
+            s.push_str(&format!(" The ISP log has written {minutes} and {outages}"));
+            if i.held != i.minutes {
+                s.push_str(&format!(" (it holds the newest {} minutes)", i.held));
+            }
             if i.unwritten > 0 {
                 s.push_str(&format!("; {} could not be written", i.unwritten));
             }
@@ -1751,6 +1756,10 @@ struct IspLog {
     answers: Arc<Mutex<Vec<(Which, Check)>>>,
     busy: [Arc<AtomicBool>; 2],
     rep: IspRep,
+    /// Minute records the log's file holds now (after a trim, those kept).
+    held_minutes: u64,
+    /// The next generation could not be made at the cap: nothing more is written.
+    full: bool,
 }
 
 /// A generation's file name: `<id>.isp`, `<id>.isp1`, ...
@@ -1775,7 +1784,7 @@ impl IspLog {
     fn begin(cfg: &cli_runs::Config, id: &str, rec: RunRec, now_ms: u64) -> Result<IspLog, Failure> {
         let failed = |detail: String| Failure::new("io", "The run's ISP log could not be begun, so the run did not begin.").with_state("isp_failed").with_detail(detail);
         let folder = cli_runs::runs_folder(cfg, true).map_err(|r| failed(r.state.clone().unwrap_or_else(|| r.code.to_string())))?;
-        let mut log = IspLog { folder, id: id.to_string(), file: None, generation: 0, mirror: Vec::new(), pending: VecDeque::new(), dropped: 0, next_dns_ms: now_ms, answers: Arc::default(), busy: [Arc::default(), Arc::default()], rep: IspRep::default() };
+        let mut log = IspLog { folder, id: id.to_string(), file: None, generation: 0, mirror: Vec::new(), pending: VecDeque::new(), dropped: 0, next_dns_ms: now_ms, answers: Arc::default(), busy: [Arc::default(), Arc::default()], rep: IspRep::default(), held_minutes: 0, full: false };
         log.file = Some(log.create(0).map_err(|e| failed(e.word().to_string()))?);
         log.append(vec![Record::Run(rec).line()], 0);
         if !log.pending.is_empty() {
@@ -1803,6 +1812,11 @@ impl IspLog {
     /// ring's sense of "newest".
     fn append(&mut self, lines: Vec<String>, now_unix: u64) {
         use std::io::Write;
+        // Full at the cap (the next generation could not be made): counted, never written.
+        if self.full {
+            self.dropped += lines.len() as u64;
+            return;
+        }
         for l in &lines {
             if l.starts_with("{\"kind\":\"min\"") {
                 self.rep.minutes += 1;
@@ -1827,6 +1841,7 @@ impl IspLog {
         if f.write_all(buf.as_bytes()).is_err() {
             return;
         }
+        self.held_minutes += self.pending.iter().filter(|l| l.starts_with("{\"kind\":\"min\"")).count() as u64;
         self.pending.clear();
         self.mirror.extend_from_slice(buf.as_bytes());
         if self.mirror.len() as u64 > crate::logfile::CAP_BYTES {
@@ -1834,24 +1849,43 @@ impl IspLog {
         }
     }
 
-    /// The window's ring: the newest records within `KEEP_BYTES` written whole into the next
-    /// generation, then the old file let go of and deleted. When the new one cannot be made the
-    /// old one goes on (it grows; the report reads it up to `logfile::READ_MAX`).
+    /// The window's ring: the newest records within `KEEP_BYTES` written whole under a temporary
+    /// name (`<id>.ispnew`, a side file of the run's own), then renamed into place as the next
+    /// generation by the runs folder's handle (nothing there is replaced: a leftover of that name
+    /// from a killed run is deleted first), so a reader finds the old log or the whole new one,
+    /// never an empty or half one; then the old file is let go of and deleted. The new file's
+    /// handle shares deleting only so it can be renamed while it stays open for the minutes to
+    /// come. When the next generation cannot be made, logging stops at the cap (`full`): the run
+    /// goes on, and every record from then on is counted unwritten (the run ends `partial`).
     fn trim(&mut self, now_unix: u64) {
         use std::io::Write;
+        let Some(held) = self.folder.held() else {
+            self.full = true;
+            return;
+        };
         let kept = crate::logfile::ring(&self.mirror, now_unix, crate::logfile::KEEP_BYTES);
         let next = self.generation + 1;
-        let Ok(mut f) = self.create(next) else { return };
-        if f.write_all(&kept).is_err() {
-            drop(f);
-            if let Some(held) = self.folder.held() {
-                let _ = guard::delete_at(held, OsStr::new(&isp_name(&self.id, next)));
-            }
+        let (tmp, name) = (format!("{}.{ISP_KIND}new", self.id), isp_name(&self.id, next));
+        let share = guard::Share { read: true, delete: true, ..guard::Share::default() };
+        let made = match guard::create_shared_at(held, OsStr::new(&tmp), share) {
+            Err(guard::AtError::Exists) => guard::delete_at(held, OsStr::new(&tmp)).and_then(|()| guard::create_shared_at(held, OsStr::new(&tmp), share)),
+            r => r,
+        };
+        let placed = made.ok().and_then(|mut f| {
+            let written = f.write_all(&kept).is_ok();
+            // A leftover of the next generation's name (a run killed mid-trim) goes first.
+            let _ = guard::delete_at(held, OsStr::new(&name));
+            (written && guard::rename_at(held, OsStr::new(&tmp), OsStr::new(&name)).is_ok()).then_some(f)
+        });
+        let Some(f) = placed else {
+            let _ = guard::delete_at(held, OsStr::new(&tmp));
+            self.full = true;
             return;
-        }
+        };
         let old = self.generation;
         self.file = Some(f);
         self.generation = next;
+        self.held_minutes = kept.split(|b| *b == b'\n').filter(|l| l.starts_with(b"{\"kind\":\"min\"")).count() as u64;
         self.mirror = kept;
         if let Some(held) = self.folder.held() {
             let _ = guard::delete_at(held, OsStr::new(&isp_name(&self.id, old)));
@@ -1860,7 +1894,7 @@ impl IspLog {
 
     /// What the report says of the log.
     fn rep(&self) -> IspRep {
-        IspRep { unwritten: self.pending.len() as u64 + self.dropped, ..self.rep }
+        IspRep { unwritten: self.pending.len() as u64 + self.dropped, held: self.held_minutes, ..self.rep }
     }
 }
 
@@ -2976,7 +3010,7 @@ impl Report {
             mtu,
             isp: match r.get("isp") {
                 None => None,
-                Some(i) => Some(IspRep { minutes: u(i, "minutes")?, outages: u(i, "outages")?, unwritten: u(i, "unwritten")? }),
+                Some(i) => Some(IspRep { minutes: u(i, "minutes")?, held: u(i, "held")?, outages: u(i, "outages")?, unwritten: u(i, "unwritten")? }),
             },
         })
     }
