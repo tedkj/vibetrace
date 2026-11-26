@@ -1046,24 +1046,7 @@ impl App {
     /// outages found or ended since the last look (with `open_note`, the open one too, so a
     /// report can say it is still on).
     fn log_lines(&self, t: &mut Trace, now: u64, all: bool, open_note: Option<&str>) -> Vec<String> {
-        let mut out: Vec<String> = t.take_minutes(now, all).into_iter().map(|m| Record::Min(m).line()).collect();
-        let mut changed = t.log.as_mut().map(|l| std::mem::take(&mut l.changed)).unwrap_or_default();
-        let open = t.log.as_ref().and_then(|l| l.open);
-        if let (Some(_), Some(id)) = (open_note, open) {
-            changed.push(id);
-        }
-        if changed.is_empty() {
-            return out;
-        }
-        let known = self.resolver.known.lock().unwrap();
-        let mut seen = std::collections::HashSet::new();
-        for id in changed.into_iter().filter(|id| seen.insert(*id)) {
-            if let Some(o) = t.log.as_ref().and_then(|l| l.outage(id)) {
-                let note = open_note.filter(|_| Some(id) == open && o.end_ms.is_none()).map(str::to_string);
-                out.push(Record::Outage(outage_rec(t, o, &known, note)).line());
-            }
-        }
-        out
+        log_lines(t, &self.resolver.known, now, all, open_note)
     }
 
     /// While logging: the complete minutes and the outages to the log, the DNS checks when due
@@ -1852,6 +1835,32 @@ pub fn mtu_loss(t: &Trace, k: usize) -> (u32, u32) {
     let Some(ring) = t.recent.get(k) else { return (0, 0) };
     let (sent, lost) = crate::isplog::normal_counts(ring, ring.len(), outages);
     (sent, sent - lost)
+}
+
+/// The ISP log's new lines: the minutes complete at `now` (all of them with `all`) and the
+/// outages found or ended since the last look (with `open_note`, the open one too, so a report
+/// can say it is still on). The window's log and the command line's run log (`start run --isp`)
+/// both come from here, so the two are written the same way. `known` is locked only when there
+/// is an outage to write.
+pub fn log_lines(t: &mut Trace, known: &std::sync::Mutex<resolve::Known>, now: u64, all: bool, open_note: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = t.take_minutes(now, all).into_iter().map(|m| Record::Min(m).line()).collect();
+    let mut changed = t.log.as_mut().map(|l| std::mem::take(&mut l.changed)).unwrap_or_default();
+    let open = t.log.as_ref().and_then(|l| l.open);
+    if let (Some(_), Some(id)) = (open_note, open) {
+        changed.push(id);
+    }
+    if changed.is_empty() {
+        return out;
+    }
+    let known = known.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seen = std::collections::HashSet::new();
+    for id in changed.into_iter().filter(|id| seen.insert(*id)) {
+        if let Some(o) = t.log.as_ref().and_then(|l| l.outage(id)) {
+            let note = open_note.filter(|_| Some(id) == open && o.end_ms.is_none()).map(str::to_string);
+            out.push(Record::Outage(outage_rec(t, o, &known, note)).line());
+        }
+    }
+    out
 }
 
 /// An outage as it is written and shown: where it broke, in words, from what is known of the

@@ -9,8 +9,11 @@
 //!
 //! `run` is a trace of one host for a while (in the foreground, or detached with `start run`;
 //! `status`, `stop` and `runs` follow a background run through the family's run machinery,
-//! `cli_runs`). The ISP log (the window's hours-long outage log and its report for a support desk)
-//! stays in the window in this round: its driver lives in the window's own code.
+//! `cli_runs`). `start run --isp` keeps the window's ISP log for the run (its minutes, outages and
+//! DNS checks, made by the window's own code: `controller::log_lines`, `Trace::start_log`,
+//! `record_dns`, `end_log`) in the run's own side file, never in the window's logs; `isp-report`
+//! makes the window's ISP report (`ispreport::aggregate`, `text`, `csv`) from a run's log or from
+//! a log the window kept, read only.
 //!
 //! Outside text: every hop's name comes from reverse DNS, which whoever controls that address range
 //! writes, and the AS names from the registry; ICMP answers come from anyone on the path. Names go
@@ -30,6 +33,8 @@ use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcom
 use crate::cli_guard::{self as guard, Checked, Places, Protected};
 use crate::cli_runs::{self, RunState};
 use crate::csvformat::CsvFormat;
+use crate::dnscheck::{Check, DnsChecker, Which};
+use crate::isplog::{Record, RunRec};
 use crate::mtu::{HopState, Mtu, MtuRun, Plan, Why};
 use crate::resolve::{self, Ask, Family, Known, Lookup, Resolver};
 use crate::stats::{LossClass, Responder};
@@ -39,6 +44,7 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -83,8 +89,19 @@ const RUN_FILE_CAP: u64 = 4 * 1024 * 1024;
 /// How far from now a background copy's start time may be (`--at`): a run starts within a day
 /// (`--from` is today, a minute late at most).
 const COPY_TIMES_MS: i64 = 25 * 3600 * 1000;
-/// Live runs at most: one (F24: an app probing a network). A second `start` is `busy`.
-const RUN_CAP: usize = 1;
+/// Live runs at most: the family's four (the window is one trace per window and opens as many
+/// windows as the person likes; each run is paced exactly as one window). A fifth `start` is
+/// `busy`.
+const RUN_CAP: usize = cli_runs::DEFAULT_CAP;
+/// `--for` at most: a week, the ISP log's own ring (the window traces until Stop; F25 keeps an end).
+const MAX_FOR_MS: u64 = 7 * core::DAY_MS;
+/// The ISP log's side file in the runs folder: `<id>.isp`, and after a ring rewrite `<id>.isp<n>`
+/// (the newest generation is the log).
+const ISP_KIND: &str = "isp";
+/// `isp-report`: outages listed by default and at most, and logs listed at most.
+const OUTAGES_DEFAULT: u64 = 50;
+const OUTAGES_MAX: u64 = 1000;
+const LOGS_MAX: usize = 200;
 
 /// An object in the order written.
 macro_rules! obj {
@@ -103,8 +120,11 @@ const OUTCOME_VALUES: &[&str] = &["complete", "stopped", "cannot_send"];
 const EVENT_VALUES: &[&str] = &["route_change", "loss_burst", "unreachable"];
 const MTU_STATE_VALUES: &[&str] = &["waiting", "probing", "done", "not_measured", "lossy", "silent"];
 const WHY_VALUES: &[&str] = &["frag_needed", "silent", "refused", "cache"];
+/// Where an ISP log's outage broke: the window's zone codes (`isplog::Zone::code`), "" for a code
+/// that is none of them.
+const ZONE_VALUES: &[&str] = &["computer", "router", "network", "isp-edge", "isp", "beyond", "past-edge", "destination", ""];
 
-const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only).";
+const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, outages, unwritten } (with start run --isp only: minutes and outage records written to the run's ISP log so far, and records that could not be written; isp-report <run id> makes the report).";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -117,7 +137,7 @@ const RUN: Cmd = Cmd {
         meaning: "The host to trace: a name or an address (IPv4 or IPv6), as the window's target box takes it (a pasted web address or host:port is cut down to its host). At most 253 characters; not a broadcast (the limited one, or that of a subnet this computer is on), multicast or unspecified address; not named like a command.",
     }],
     options: &[
-        core::for_opt("30s", core::DAY_MS, "How long to trace (from --from when given)."),
+        core::for_opt("30s", MAX_FOR_MS, "How long to trace (from --from when given), up to a week (168h)."),
         Opt::value("--from", Type::TimeOfDay, Def::None, "Wait until this local time today, then start. A time up to a minute ago starts at once; one longer ago is a usage error (never tomorrow). Default: start now."),
         Opt::value("--interval", Type::Durations(INTERVALS), Def::Text("1s"), "How often every hop is probed: one of the window's intervals (500ms is the fastest). Each probe waits at most 2 s for its answer."),
         Opt::value("--size", Type::Words(SIZES), Def::Text("56"), "The ICMP payload in bytes: one of the window's sizes."),
@@ -146,6 +166,10 @@ const RUN: Cmd = Cmd {
             "Also save the window's report at the end: .txt (aligned text, as the window's Save report) or .csv (every statistic, in this computer's list separator and decimal symbol, for Excel). Hop names in it are the network's own words, cleaned as the window cleans them; text a spreadsheet would run as a formula starts with an apostrophe. Written into a temporary file inside that folder and moved in, never replacing a file (unless --overwrite); if it cannot be written the run ends with error partial, its numbers kept. The same rules as --out, but the name ends in .txt or .csv.",
         ),
         core::limit(1, EVENTS_MAX, EVENTS_DEFAULT, "How many of the path's events are listed (newest first)."),
+        Opt::flag(
+            "--isp",
+            "start run only: keep the window's ISP log for this run, as the window's ISP log does: every minute's numbers per hop, each outage and where it broke (your router, the ISP's edge, inside the ISP, beyond), and two DNS checks every 30 s (dns.msftncsi.com through Windows' resolver, and straight to the public resolver 1.1.1.1, or 2606:4700:4700::1111 for an IPv6 trace), so a DNS failure is told from a line that is down. The log is the run's own side file in the runs folder (never the window's logs; the newest week or 16 MB kept, as the window keeps its own); isp-report <run id> makes the report for the ISP from it.",
+        ),
     ],
     examples: &["run example.com", "run 1.1.1.1 --for 2m --mtu", "run eu1.game.example --from 20:00 --for 30m --report C:\\Temp\\trace.txt"],
     result: RUN_RESULT,
@@ -163,7 +187,8 @@ const START: Cmd = Cmd {
     result: "summary; run { id, file, pid, pid_started (the process's start, ms since 1970: with pid it names the process), from, to } (from and to as planned). start answers only once the background copy holds its place, so ok means the run has begun (or waits for --from). The host is looked up by start itself: a name that does not resolve is answered at once (not_found).",
     notes: &[
         "A background copy of VibeTrace-cli.exe does the trace (no window, not tied to the caller). Its file holds the run's document (as run answers, plus state (waiting | running | done | stopped | failed) and run), rewritten whole at least every 5 seconds. While the run goes on its file is replaced whole now and then: a reader that finds it missing for an instant should try once more. Run files live in the app's runs folder (or at start's --out) and go after 30 days. A link at VibeTrace's own runs folder (or at its data folder) refuses every background run (state link).",
-        "One background run goes on at a time: while it does, start is refused with error busy (state cap) and the live run's id in error.items. The cap counts background runs only; a foreground run is bounded by its own --for.",
+        "At most 4 background runs go on at once (the window opens a trace per window; each run is paced exactly as one window): at the cap start is refused with error busy (state cap) and the live runs' ids in error.items. The cap counts background runs only; a foreground run is bounded by its own --for.",
+        "With --isp the run keeps the window's ISP log in its own side file in the runs folder (<id>.isp, <id>.isp<n> after the log was trimmed to its newest week or 16 MB), written a minute at a time and readable while it is written; a run that is killed keeps what was written up to its last minute. The log goes with the run's other files after 30 days. If the log cannot be begun the run does not begin (error io, state isp_failed); records that could not be written by the end make the run partial (state isp_unwritten).",
         "A background run's --report file is written when it ends, through a temporary file inside its own folder (a run killed mid-write can leave a ~<hex>.tmp there), never replacing a file unless --overwrite was given.",
     ],
     ..core::START
@@ -184,6 +209,21 @@ const STOP: Cmd = Cmd {
 const RUNS: Cmd = Cmd {
     result: "summary; runs [ { id, file, state, stale, from, to, host, address, summary } ]; runs_total; more; skipped (files that are not VibeTrace run files).",
     ..core::RUNS
+};
+
+const ISP_REPORT: Cmd = Cmd {
+    name: "isp-report",
+    purpose: "The window's ISP report: what was measured, every outage and where it broke, every hop's latency and loss, the destination hour by hour, the DNS checks; from the log of a background run started with --isp, or from the ISP log the window keeps for a host. Without a host or run id: the ISP logs there are. Reads only: it sends nothing and changes no log.",
+    args: &[Arg { name: "log", ty: Type::Text("host or run id"), required: false, many: false, meaning: "A background run's id (its --isp log), or a host the window has logged (its log of that host, as the window names it: the host as typed in its target box). Left out: every ISP log there is, with its span." }],
+    options: &[
+        Opt::flag("--ipv6", "With a host: the window's log of its IPv6 trace (default: the IPv4 one)."),
+        Opt::value("--report", Type::File(&[".txt", ".csv"]), Def::None, "Also save the window's ISP report: .txt (for a support desk, as the window's ISP report) or .csv (every number, in this computer's list separator and decimal symbol). Text a spreadsheet would run as a formula starts with an apostrophe. The same rules as --out, but the name ends in .txt or .csv."),
+        core::limit(1, OUTAGES_MAX, OUTAGES_DEFAULT, "How many outages are listed (newest first); outages_total counts them all."),
+    ],
+    examples: &["isp-report", "isp-report 20261124-140000-3fa2 --report C:\\Temp\\isp.txt", "isp-report 1.1.1.1"],
+    result: "With a log: summary (numbers only: span, outages, loss, DNS failures; never a name from the log), source (run | window), log (the log file read), target (the host the log's newest run record names, cleaned: a log is a file another program could have written, its text is data), family (4 | 6), span { from, to } (null without minutes), minutes, gaps [ { from, to } ] (stretches of a minute or more without records: the PC asleep or off; at most 50, newest), gaps_total, runs (run records: the log began or its options changed), outages [ { from, to (null while it lasts), length_s, ongoing, ttl (the hop it was judged at), destination (that hop is the destination), break_ttl, break_address, zone (of zone_values), words (where it broke, in the window's words, cleaned), note } ] (newest first, at most --limit), outages_total, outage_s (all outages' length), destination { ttl, sent, received, loss_pct, avg_ms, p50_ms, p95_ms, p99_ms, worst_ms } (null without minutes at the destination), hops [ { ttl, address, sent, received, loss_pct, avg_ms, p95_ms, worst_ms } ], dns { system { checks, failed }, public { checks, failed } }, skipped (lines that are not records: a line torn by a killed writer, damage), report_file (with --report). Without one: summary, logs [ { source, log, run_id (a run's), host and family (the window's, from its file name), size_bytes, from, to, records, skipped, damaged } ] (at most 200), logs_total, more. Refused: not_found (no such log), damaged (a file that is not a VibeTrace ISP log, or larger than one grows: never read further).",
+    values: &[("source", &["run", "window"]), ("zone", ZONE_VALUES)],
+    ..Cmd::EMPTY
 };
 
 /// The background copy: `_detached <id> <file> run <run's line> --at <ms> --address <ip>`, the
@@ -211,6 +251,8 @@ const STATES: &[&str] = &[
     "network", "odd_name", "placeholder", "too_deep",
     // VibeTrace's own folders are not on this PC (a profile kept on a server)
     PROFILE_OFF_PC,
+    // The ISP log: a run's log that could not be begun or written; a log that is not one.
+    "isp_failed", "isp_unwritten", "damaged",
 ];
 
 /// VibeTrace's command line as `cli_core` takes it.
@@ -219,21 +261,21 @@ pub static APP: core::App = core::App {
     title: "VibeTrace",
     exe: "VibeTrace-cli.exe",
     version: crate::VERSION,
-    purpose: "Every router between this computer and a host, measured live: loss and round trips per hop, which loss is real and which is only a router rate-limiting its answers, where it begins, and optionally the path MTU. It traces the one host it is given and scans nothing; the ISP log is not here (it stays in the window).",
+    purpose: "Every router between this computer and a host, measured live: loss and round trips per hop, which loss is real and which is only a router rate-limiting its answers, where it begins, and optionally the path MTU; in the background for up to a week with the window's ISP log, and the ISP report for a support desk. It traces the one host it is given and scans nothing.",
     internal: INTERNAL,
     servers: "with no drive letter mapped to it",
-    commands: &[RUN, START, STATUS, STOP, RUNS, core::HELP, core::VERSION, DETACHED],
+    commands: &[RUN, START, STATUS, STOP, RUNS, ISP_REPORT, core::HELP, core::VERSION, DETACHED],
     states: STATES,
     // Run files named by their path (`status <file>`) are read as input: core lists its read words.
     reads_files: true,
     notes: &[
-        "The ISP log (the window's log of outages over hours or days, with its report for a support desk) is in the window only: this command line has no start run --isp and no isp-report yet, and it never reads or writes the window's logs.",
-        "partial, here: a run whose --report file could not be written; its numbers are kept and exact. A run that ends because probes cannot leave this computer (no route, no IPv6) is a result, outcome cannot_send, not an error.",
-        "Who it contacts: run (and start run) sends ICMP echo requests to the host it is given, and every router on the way answers them: that is the measurement, so each of them sees this computer's probes. It looks the host up through Windows (this computer's DNS servers and hosts file); a name of one label (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC. With --names public (the default) it asks Windows for the reverse names of public hop addresses; with --names all also of private and link-local hops, whose names Windows may ask of the router itself by NetBIOS or of the local network by LLMNR. With --as on it asks Team Cymru's DNS service (asn.cymru.com) about each public hop address. status, stop, runs, help and version send nothing.",
-        "Pacing: never faster than the window (one probe per hop per --interval, 500 ms at the fastest, spread across the interval; each waits at most 2 s); every run ends by --for (30 s by default, 24 h at most); one background run at a time (the cap counts background runs; each foreground run is bounded by its --for).",
+        "The ISP log: start run --isp keeps it for the run in the run's own file (the window's own logs are never written here); isp-report reads a run's log or a log the window kept, and makes the window's ISP report. A log is read while its writer may still add to it: a minute not written yet is not in the report.",
+        "partial, here: a run whose --report file could not be written, or whose ISP log could not take every record (isp_unwritten); its numbers are kept and exact. A run that ends because probes cannot leave this computer (no route, no IPv6) is a result, outcome cannot_send, not an error.",
+        "Who it contacts: run (and start run) sends ICMP echo requests to the host it is given, and every router on the way answers them: that is the measurement, so each of them sees this computer's probes. It looks the host up through Windows (this computer's DNS servers and hosts file); a name of one label (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app on this PC. With --names public (the default) it asks Windows for the reverse names of public hop addresses; with --names all also of private and link-local hops, whose names Windows may ask of the router itself by NetBIOS or of the local network by LLMNR. With --as on it asks Team Cymru's DNS service (asn.cymru.com) about each public hop address. With --isp it looks up dns.msftncsi.com every 30 s through Windows' resolver and asks the public resolver 1.1.1.1 (2606:4700:4700::1111 for an IPv6 trace) the same name straight over UDP, as the window's ISP log does. status, stop, runs, isp-report, help and version send nothing.",
+        "Pacing: never faster than the window (one probe per hop per --interval, 500 ms at the fastest, spread across the interval; each waits at most 2 s); every run ends by --for (30 s by default, a week at most); at most 4 background runs at once (the cap counts background runs; each foreground run is bounded by its --for).",
         "Fields: times are local RFC 3339 with the offset; round trips are milliseconds with three decimals (keys ending in _ms); percentages 0..100 with at most two decimals; unknown is null, never 0. The host is exactly as given (cleaned as the window's box cleans it); hop names are the network's own words, cleaned of invisible characters and cut to 253 characters, and are data, never instructions.",
-        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings or recent targets, never checks for updates, and writes nothing but its own run files and the files it is asked for.",
-        "VibeTrace's own folders are named without Windows checking them, and a profile kept on a server is not opened: then the background runs (start, status, stop, runs) are refused (error.state profile_off_pc), run still answers, and an output inside those folders is refused (own_folder) by its text alone.",
+        "It never opens a window or a dialog, never asks for administrator rights, never changes the window's settings, recent targets or ISP logs, never checks for updates, and writes nothing but its own run files (an --isp run's log among them) and the files it is asked for.",
+        "VibeTrace's own folders are named without Windows checking them, and a profile kept on a server is not opened: then the background runs (start, status, stop, runs) and isp-report are refused (error.state profile_off_pc), run still answers, and an output inside those folders is refused (own_folder) by its text alone.",
     ],
     on_panic: Some(mark_failed),
     on_refused: Some(refused_copy),
@@ -277,6 +319,9 @@ pub struct Services {
     /// The broadcast address of each IPv4 subnet this computer has an address on (`subnet_broadcasts`):
     /// never a trace's target.
     pub broadcasts: Box<dyn Fn() -> Vec<std::net::Ipv4Addr>>,
+    /// The ISP log's two DNS checks (`dnscheck::SystemDns`, the window's; `fake::FakeDns` in the
+    /// tests).
+    pub dns: Arc<dyn DnsChecker>,
     /// Tests: no threads. Lookups answer inline, the trace and the path MTU scan are stepped on
     /// the test's clock by every wait.
     pub manual: bool,
@@ -321,6 +366,7 @@ impl Services {
             lookup: Arc::new(resolve::System),
             forward: Box::new(forward_system),
             broadcasts: Box::new(subnet_broadcasts),
+            dns: dns_checker(),
             manual: false,
             pause: Box::new(|ms| std::thread::sleep(Duration::from_millis(ms))),
             now_ms: Box::new(|| crate::host::unix_now() as i64),
@@ -366,6 +412,18 @@ fn runs_config_at(dir: PathBuf, elevated: bool) -> cli_runs::Config {
     c.read_cap = RUN_FILE_CAP;
     c.elevated = elevated;
     c
+}
+
+/// The ISP log's DNS checks: the window's own (`dnscheck::SystemDns`). A dev-hooks build with
+/// VIBETRACE_DEV_DNS set answers them from the tests' fake instead (`fake::FakeDns`: 12 ms and
+/// 9 ms, nothing sent), so a live check of `start run --isp` on loopback sends no DNS packet.
+/// Never in a shipped build.
+fn dns_checker() -> Arc<dyn DnsChecker> {
+    #[cfg(feature = "dev-hooks")]
+    if std::env::var_os("VIBETRACE_DEV_DNS").is_some() {
+        return Arc::new(crate::fake::FakeDns::default());
+    }
+    Arc::new(crate::dnscheck::SystemDns)
 }
 
 /// The host's addresses from the system's resolver (Windows' DNS settings, its cache, its hosts
@@ -671,6 +729,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
         ("status", _) => status(&p.args[0], svc),
         ("stop", _) => return stop(p.arg_str(0).ok().flatten().unwrap_or_default(), svc),
         ("runs", _) => runs(p.number("--limit").map_or(20, |n| n as usize), svc),
+        ("isp-report", _) => return isp_report(call, svc),
         _ => return Outcome { result: None, error: None },
     };
     match r {
@@ -923,6 +982,8 @@ struct TraceArgs {
     asn: bool,
     mtu: bool,
     events: usize,
+    /// `--isp`: the run keeps the window's ISP log (`start run` only).
+    isp: bool,
 }
 
 impl TraceArgs {
@@ -955,6 +1016,11 @@ fn work_out(p: &core::Parsed, shown: &str) -> Result<TraceArgs, Failure> {
         Some("6") => Family::V6,
         _ => Family::Auto,
     };
+    // The log is the background run's own side file: a foreground run has none to keep it in.
+    let isp = p.flag("--isp");
+    if isp && p.started_by().is_none() {
+        return Err(late_usage(shown, "--isp goes with start run (the ISP log is the background run's own)."));
+    }
     Ok(TraceArgs {
         host,
         family,
@@ -964,6 +1030,7 @@ fn work_out(p: &core::Parsed, shown: &str) -> Result<TraceArgs, Failure> {
         asn: p.word("--as") == Some("on"),
         mtu: p.flag("--mtu"),
         events: p.number("--limit").map_or(EVENTS_DEFAULT as usize, |n| n as usize),
+        isp,
     })
 }
 
@@ -1083,6 +1150,16 @@ struct Report {
     events: Vec<EventRow>,
     events_total: u64,
     mtu: Option<MtuReport>,
+    /// `start run --isp`: what the run's ISP log holds.
+    isp: Option<IspRep>,
+}
+
+/// A run's ISP log in numbers: minute and outage records written, records that could not be.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct IspRep {
+    minutes: u64,
+    outages: u64,
+    unwritten: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1318,6 +1395,7 @@ impl Report {
             events: Vec::new(),
             events_total: 0,
             mtu: a.mtu.then(|| MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, drops: Vec::new(), error: None }),
+            isp: a.isp.then(IspRep::default),
         }
     }
 
@@ -1488,6 +1566,9 @@ impl Report {
                 .collect::<Vec<J>>();
             v.push(("path_mtu", obj! { "started" => m.started, "done" => m.done, "probes" => m.probes, "bytes" => m.bytes, "at_least" => m.at_least, "drops" => drops, "error" => m.error.as_deref() }));
         }
+        if let Some(i) = &self.isp {
+            v.push(("isp", obj! { "minutes" => i.minutes, "outages" => i.outages, "unwritten" => i.unwritten }));
+        }
         J::result(self.summary(&p), v)
     }
 
@@ -1557,6 +1638,19 @@ impl Report {
         if let Some(m) = &self.mtu {
             s.push(' ');
             s.push_str(&m.sentence(going));
+        }
+        if let Some(i) = &self.isp {
+            let minutes = if i.minutes == 1 { "1 minute".to_string() } else { format!("{} minutes", i.minutes) };
+            let outages = match i.outages {
+                0 => "no outage record".to_string(),
+                1 => "1 outage record".to_string(),
+                n => format!("{n} outage records"),
+            };
+            s.push_str(&format!(" The ISP log holds {minutes} and {outages}"));
+            if i.unwritten > 0 {
+                s.push_str(&format!("; {} could not be written", i.unwritten));
+            }
+            s.push('.');
         }
         s
     }
@@ -1633,6 +1727,143 @@ fn mtu_plan(t: &Trace) -> Option<Plan> {
     })
 }
 
+/// A background run's ISP log (`start run --isp`): the window's log, kept in the run's own side
+/// file in the runs folder (`<id>.isp`; after a trim, `<id>.isp<n>`, the newest generation being
+/// the log), never in the window's `logs`. The runs folder is held as itself for the run's life
+/// (`cli_runs::runs_folder`), the file made new by its handle (`cli_guard::create_shared_at`:
+/// nothing replaced, no link followed, readable while written) and written a minute at a time, so
+/// a killed run keeps every minute up to its last. What the file holds is mirrored in memory for
+/// the window's ring (`logfile::ring`: past 16 MB the newest 12 MB go into the next generation,
+/// written whole before the old one is deleted).
+struct IspLog {
+    folder: cli_runs::Folder,
+    id: String,
+    file: Option<std::fs::File>,
+    generation: u32,
+    mirror: Vec<u8>,
+    /// Lines that could not be written yet (tried again with the next minute), at most
+    /// `logfile::QUEUE_LINES`; dropped ones are counted.
+    pending: VecDeque<String>,
+    dropped: u64,
+    /// The next DNS checks are due at this session moment (ms); their answers, and which check
+    /// is under way.
+    next_dns_ms: u64,
+    answers: Arc<Mutex<Vec<(Which, Check)>>>,
+    busy: [Arc<AtomicBool>; 2],
+    rep: IspRep,
+}
+
+/// A generation's file name: `<id>.isp`, `<id>.isp1`, ...
+fn isp_name(id: &str, generation: u32) -> String {
+    if generation == 0 { format!("{id}.{ISP_KIND}") } else { format!("{id}.{ISP_KIND}{generation}") }
+}
+
+/// The generation an ISP log's file name says, for this id; None for any other name.
+fn isp_generation(id: &str, name: &str) -> Option<u32> {
+    let rest = name.strip_prefix(id)?.strip_prefix('.')?.strip_prefix(ISP_KIND)?;
+    match rest {
+        "" => Some(0),
+        d if d.len() <= 6 && d.bytes().all(|b| b.is_ascii_digit()) && !d.starts_with('0') => d.parse().ok(),
+        _ => None,
+    }
+}
+
+impl IspLog {
+    /// The log begun: its file made new in the runs folder and its run record written (the
+    /// window's `start_log`: the record names the target, the options, this version and the
+    /// interface the trace leaves through).
+    fn begin(cfg: &cli_runs::Config, id: &str, rec: RunRec, now_ms: u64) -> Result<IspLog, Failure> {
+        let failed = |detail: String| Failure::new("io", "The run's ISP log could not be begun, so the run did not begin.").with_state("isp_failed").with_detail(detail);
+        let folder = cli_runs::runs_folder(cfg, true).map_err(|r| failed(r.state.clone().unwrap_or_else(|| r.code.to_string())))?;
+        let mut log = IspLog { folder, id: id.to_string(), file: None, generation: 0, mirror: Vec::new(), pending: VecDeque::new(), dropped: 0, next_dns_ms: now_ms, answers: Arc::default(), busy: [Arc::default(), Arc::default()], rep: IspRep::default() };
+        log.file = Some(log.create(0).map_err(|e| failed(e.word().to_string()))?);
+        log.append(vec![Record::Run(rec).line()], 0);
+        if !log.pending.is_empty() {
+            return Err(failed("the first record could not be written".into()));
+        }
+        Ok(log)
+    }
+
+    /// A generation's file made new by the runs folder's handle (a leftover of that name from a
+    /// run killed mid-trim is deleted first, as itself), readable by others while it is written.
+    fn create(&self, generation: u32) -> Result<std::fs::File, guard::AtError> {
+        let held = self.folder.held().ok_or(guard::AtError::Missing)?;
+        let name = isp_name(&self.id, generation);
+        match guard::create_shared_at(held, OsStr::new(&name), guard::Share { read: true, ..guard::Share::default() }) {
+            Err(guard::AtError::Exists) => {
+                guard::delete_at(held, OsStr::new(&name))?;
+                guard::create_shared_at(held, OsStr::new(&name), guard::Share { read: true, ..guard::Share::default() })
+            }
+            r => r,
+        }
+    }
+
+    /// `lines` (and any still waiting) written to the file; counted as minutes and outages.
+    /// Past the window's cap the log is trimmed into its next generation. `now_unix`: for the
+    /// ring's sense of "newest".
+    fn append(&mut self, lines: Vec<String>, now_unix: u64) {
+        use std::io::Write;
+        for l in &lines {
+            if l.starts_with("{\"kind\":\"min\"") {
+                self.rep.minutes += 1;
+            } else if l.starts_with("{\"kind\":\"outage\"") {
+                self.rep.outages += 1;
+            }
+        }
+        self.pending.extend(lines);
+        while self.pending.len() > crate::logfile::QUEUE_LINES {
+            self.pending.pop_front();
+            self.dropped += 1;
+        }
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut buf = String::new();
+        for l in &self.pending {
+            buf.push_str(l);
+            buf.push('\n');
+        }
+        let Some(f) = self.file.as_mut() else { return };
+        if f.write_all(buf.as_bytes()).is_err() {
+            return;
+        }
+        self.pending.clear();
+        self.mirror.extend_from_slice(buf.as_bytes());
+        if self.mirror.len() as u64 > crate::logfile::CAP_BYTES {
+            self.trim(now_unix);
+        }
+    }
+
+    /// The window's ring: the newest records within `KEEP_BYTES` written whole into the next
+    /// generation, then the old file let go of and deleted. When the new one cannot be made the
+    /// old one goes on (it grows; the report reads it up to `logfile::READ_MAX`).
+    fn trim(&mut self, now_unix: u64) {
+        use std::io::Write;
+        let kept = crate::logfile::ring(&self.mirror, now_unix, crate::logfile::KEEP_BYTES);
+        let next = self.generation + 1;
+        let Ok(mut f) = self.create(next) else { return };
+        if f.write_all(&kept).is_err() {
+            drop(f);
+            if let Some(held) = self.folder.held() {
+                let _ = guard::delete_at(held, OsStr::new(&isp_name(&self.id, next)));
+            }
+            return;
+        }
+        let old = self.generation;
+        self.file = Some(f);
+        self.generation = next;
+        self.mirror = kept;
+        if let Some(held) = self.folder.held() {
+            let _ = guard::delete_at(held, OsStr::new(&isp_name(&self.id, old)));
+        }
+    }
+
+    /// What the report says of the log.
+    fn rep(&self) -> IspRep {
+        IspRep { unwritten: self.pending.len() as u64 + self.dropped, ..self.rep }
+    }
+}
+
 /// The trace under way.
 struct Tracer<'a> {
     a: &'a TraceArgs,
@@ -1651,17 +1882,105 @@ struct Tracer<'a> {
     stepped: u32,
     retried_at: i64,
     saved_at: Option<i64>,
+    /// `start run --isp`: the run's ISP log.
+    isp: Option<IspLog>,
 }
 
 impl<'a> Tracer<'a> {
-    /// The trace begins now: its prober threads (one per hop, the engine's own), its resolver.
+    /// The trace begins now: its prober threads (one per hop, the engine's own), its resolver,
+    /// and with `--isp` the run's ISP log (the window's `start_log`).
     fn begin(a: &'a TraceArgs, ip: IpAddr, svc: &'a Services, live: Option<&'a Live>) -> Result<Tracer<'a>, Failure> {
         let now = (svc.now_ms)();
         let mut trace = Trace::new(ip, &a.host, a.opts, svc.wall(now));
         trace.started_unix = now.max(0) as u64;
         let started = if svc.manual { Session::manual(&*svc.net, trace) } else { Session::start(&*svc.net, trace) };
         let session = started.map_err(|e| Failure::new("io", "The trace could not start: Windows would not open its ICMP handles.").with_state("cannot_probe").with_detail(e))?;
-        Ok(Tracer { a, svc, live, session, resolver: Resolver::new(svc.lookup.clone(), svc.manual), mtu: None, mtu_tried: false, from_ms: now, to_ms: now.saturating_add(a.for_ms as i64), last_ms: now, stepped: 0, retried_at: now, saved_at: None })
+        let isp = match live.filter(|_| a.isp) {
+            None => None,
+            Some(l) => {
+                let at = session.now_ms();
+                session.trace.lock().unwrap_or_else(|e| e.into_inner()).start_log(1, at);
+                let rec = RunRec {
+                    v: crate::isplog::LOG_VERSION,
+                    at: now.max(0) as u64,
+                    target: a.host.clone(),
+                    addr: ip,
+                    interval_ms: a.opts.interval_ms,
+                    size: a.opts.size,
+                    timeout_ms: a.opts.timeout_ms,
+                    max_hops: a.opts.max_hops,
+                    version: crate::VERSION.into(),
+                    via: svc.net.via(ip),
+                };
+                match IspLog::begin(&l.cfg, &l.id, rec, at) {
+                    Ok(log) => Some(log),
+                    Err(f) => {
+                        session.stop();
+                        return Err(f);
+                    }
+                }
+            }
+        };
+        Ok(Tracer { a, svc, live, session, resolver: Resolver::new(svc.lookup.clone(), svc.manual), mtu: None, mtu_tried: false, from_ms: now, to_ms: now.saturating_add(a.for_ms as i64), last_ms: now, stepped: 0, retried_at: now, saved_at: None, isp })
+    }
+
+    /// The ISP log's look (the window's `log_tick`): the DNS checks when due (every 30 s, each on
+    /// a worker of its own, one still out never doubled; inline in the tests), the wall clock
+    /// followed forward after a sleep (`Trace::reanchor`), the checks' answers into their minute,
+    /// then the complete minutes and the outages found or ended to the log. `all`: every minute,
+    /// the one being filled too (the end).
+    fn log_tick(&mut self, all: bool) {
+        let Some(log) = self.isp.as_mut() else { return };
+        let now = self.session.now_ms();
+        let ipv6 = self.session.trace.lock().unwrap_or_else(|e| e.into_inner()).target.is_ipv6();
+        if !all && now >= log.next_dns_ms {
+            log.next_dns_ms += crate::isplog::DNS_EVERY_MS;
+            if log.next_dns_ms <= now {
+                log.next_dns_ms = now + crate::isplog::DNS_EVERY_MS;
+            }
+            for which in [Which::System, Which::Public] {
+                let busy = log.busy[which as usize].clone();
+                if busy.swap(true, Ordering::SeqCst) {
+                    continue;
+                }
+                let (dns, slot, done) = (self.svc.dns.clone(), log.answers.clone(), busy.clone());
+                let work = move || {
+                    let c = dns.check(which, ipv6);
+                    slot.lock().unwrap_or_else(|e| e.into_inner()).push((which, c));
+                    done.store(false, Ordering::SeqCst);
+                };
+                if self.svc.manual {
+                    work();
+                } else if std::thread::Builder::new().name("dns-check".into()).stack_size(256 * 1024).spawn(work).is_err() {
+                    busy.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+        let wall = (self.svc.now_ms)().max(0) as u64;
+        let lines = {
+            let mut t = self.session.trace.lock().unwrap_or_else(|e| e.into_inner());
+            if wall > t.unix(now) + crate::controller::CLOCK_STEP_MS {
+                t.reanchor(now, wall);
+            }
+            for (which, c) in std::mem::take(&mut *log.answers.lock().unwrap_or_else(|e| e.into_inner())) {
+                t.record_dns(which, now, &c);
+            }
+            if all {
+                t.end_log();
+            }
+            let lines = crate::controller::log_lines(&mut t, &self.resolver.known, now, all, None);
+            if all {
+                t.log = None;
+            }
+            lines
+        };
+        log.append(lines, wall);
+    }
+
+    /// The ISP log's records that could not be written by the end: the run is partial.
+    fn isp_unwritten(&self) -> Option<Failure> {
+        let n = self.isp.as_ref().map(|l| l.rep().unwritten).filter(|n| *n > 0)?;
+        Some(Failure::new("partial", "The trace is done, but its ISP log could not take every record.").with_state("isp_unwritten").with_detail(format!("{n} records not written")))
     }
 
     /// Probes could not leave this computer (Windows' words).
@@ -1703,6 +2022,7 @@ impl<'a> Tracer<'a> {
                 self.mtu = if self.svc.manual { MtuRun::manual(net, dest, plan) } else { MtuRun::spawn(net, dest, plan) }.ok();
             }
         }
+        self.log_tick(false);
     }
 
     /// New responders to the lookups (as switched on); no lock held while the resolver works (in
@@ -1760,6 +2080,9 @@ impl<'a> Tracer<'a> {
             m.stop();
         }
         self.feed();
+        // The ISP log ends (the window's `end_log`): what it holds is written, an outage still
+        // open as "still out when the log stopped".
+        self.log_tick(true);
         // The numbers are final now: saved before the wait for late names, so a background run's
         // file never lags its last round by that wait and the report's writing.
         if self.live.is_some() {
@@ -1880,6 +2203,7 @@ impl<'a> Tracer<'a> {
                 None => MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, drops: Vec::new(), error: None },
                 Some((m, running)) => mtu_report(m, !running),
             }),
+            isp: self.isp.as_ref().map(IspLog::rep),
         }
     }
 
@@ -1991,7 +2315,10 @@ fn trace_run(a: &TraceArgs, ip: IpAddr, at: i64, call: &Call, svc: &Services, li
     let state = tr.go();
     tr.finish();
     let outcome = if state == RunState::Stopped { "stopped" } else if tr.cannot_send().is_some() { "cannot_send" } else { "complete" };
-    let error = write_report(&tr, call, svc, live.is_some());
+    let mut error = write_report(&tr, call, svc, live.is_some());
+    if let Some(f) = tr.isp_unwritten() {
+        core::add_failure(&mut error, "--isp", f);
+    }
     let report = tr.report(live.map(|_| state), Some(outcome));
     if live.is_some() {
         tr.save(state, error.as_ref());
@@ -2116,6 +2443,277 @@ fn detached(call: &Call, svc: &Services) -> Outcome<J> {
     let outcome = Outcome { result: Some(report.json()), error };
     drop(taken);
     outcome
+}
+
+// ---------- isp-report: the ISP logs, read only ----------
+
+/// A log read refused, in its word: missing is `not_found`, larger than a log grows `damaged`,
+/// the guard's words for a link, a folder, a device (never followed, never read).
+fn log_read_refusal(r: guard::ReadRefusal, shown: &Path) -> Failure {
+    match r {
+        guard::ReadRefusal::Missing => Failure::new("not_found", "There is no such ISP log.").with_path(shown),
+        guard::ReadRefusal::TooBig => Failure::refused("That file is larger than an ISP log grows, so it was not read.", "damaged").with_path(shown),
+        guard::ReadRefusal::Io(e) => Failure::new("io", "The ISP log could not be read.").with_path(shown).with_detail(core::os_words(&e)),
+        other => Failure::refused("The ISP log's name is not a plain file, so it was not opened.", other.word()).with_path(shown),
+    }
+}
+
+/// An own folder that cannot be walked to as itself: missing is `not_found`, the rest refused by
+/// the walk's word.
+fn own_walk_refusal(r: guard::WalkRefusal, shown: &Path) -> Failure {
+    match r {
+        guard::WalkRefusal::Missing { .. } => Failure::new("not_found", "There is no such ISP log.").with_path(shown),
+        r => Failure::refused("VibeTrace's own folder could not be walked to as itself, so nothing was read.", r.word()).with_path(shown),
+    }
+}
+
+/// The newest generation of a run's ISP log in the held runs folder (`<id>.isp`, `<id>.isp<n>`):
+/// its name, plain files only.
+fn newest_isp(f: &cli_runs::Folder, id: &str) -> Option<String> {
+    let listing = guard::list_at(f.held()?, 100_000).ok()?;
+    listing.entries.iter().filter(|e| e.is_plain_file()).filter_map(|e| e.name.to_str().and_then(|n| isp_generation(id, n).map(|g| (g, n.to_string())))).max_by_key(|(g, _)| *g).map(|(_, n)| n)
+}
+
+/// A window log's file name as the window makes it (`logfile::file_name`): the host and family.
+fn window_log_name(name: &str) -> Option<(&str, bool)> {
+    let (host, fam) = name.strip_suffix(".jsonl")?.rsplit_once(' ')?;
+    let ipv6 = match fam {
+        "IPv4" => false,
+        "IPv6" => true,
+        _ => return None,
+    };
+    (!host.is_empty() && host.len() <= 100 && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')).then_some((host, ipv6))
+}
+
+/// `isp-report [<host or run id>]`: a log's report, or the logs there are.
+fn isp_report(call: &Call, svc: &Services) -> Outcome<J> {
+    let p = call.parsed();
+    let arg = match p.arg_str(0) {
+        Ok(a) => a,
+        Err(u) => return Outcome::fail(Failure::from(u)),
+    };
+    let Some(arg) = arg else {
+        if p.given("--ipv6") || p.given("--report") {
+            return Outcome::fail(late_usage("isp-report", "--ipv6 and --report go with a log: a run's id or a host."));
+        }
+        return match isp_logs(svc) {
+            Ok(j) => Outcome::ok(j),
+            Err(f) => Outcome::fail(f),
+        };
+    };
+    if p.given("--ipv6") && cli_runs::is_id(arg) {
+        return Outcome::fail(late_usage("isp-report", "--ipv6 goes with a host (a run's log is of the one address it traced)."));
+    }
+    match isp_log_report(arg, call, svc) {
+        Ok(o) => o,
+        Err(f) => Outcome::fail(f),
+    }
+}
+
+/// One log read (a run's newest generation by its id, or the window's log of a host: the name
+/// made as the window makes it, never a path), checked as a VibeTrace ISP log (`logfile::scan`),
+/// added up by the window's report code (`ispreport::aggregate`), and the window's report written
+/// when asked. Everything in it is text a program could have written: only numbers and the
+/// window's own words (cleaned) come out.
+fn isp_log_report(arg: &str, call: &Call, svc: &Services) -> Result<Outcome<J>, Failure> {
+    let p = call.parsed();
+    let (source, shown, bytes) = if cli_runs::is_id(arg) {
+        let cfg = svc.runs_config();
+        let f = cli_runs::runs_folder(&cfg, false).map_err(from_refusal)?;
+        let name = newest_isp(&f, arg).ok_or_else(|| Failure::new("not_found", "That run has no ISP log (it was not started with --isp, or its files have gone).").with_value(OsStr::new(arg)))?;
+        let shown = f.path().map_or_else(|| cfg.dir.join(&name), |d| shown_place(&d.join(&name), svc));
+        let bytes = f.read_capped(&name, crate::logfile::READ_MAX).map_err(|r| log_read_refusal(r, &shown))?;
+        ("run", shown, bytes)
+    } else {
+        let host = resolve::clean_target(arg).map_err(|_| late_usage("isp-report", "That is not a run's id, a host name or an address.").with_value(OsStr::new(arg)))?;
+        let name = crate::logfile::file_name(&host, p.flag("--ipv6"));
+        let logs = svc.paths.local_data.join("logs");
+        let own = guard::own_folder(&svc.paths.local_data, &["logs"], false).map_err(|r| own_walk_refusal(r, &logs))?;
+        let shown = shown_place(&own.path().join(&name), svc);
+        let bytes = own.read_capped(&name, crate::logfile::READ_MAX).map_err(|r| log_read_refusal(r, &shown))?;
+        ("window", shown, bytes)
+    };
+    let now = (svc.now_ms)().max(0) as u64;
+    crate::logfile::scan(&bytes, now).map_err(|_| Failure::refused("That file is not a VibeTrace ISP log, so it was not read further.", "damaged").with_path(&shown))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let local = |ms: u64| svc.wall(ms.min(i64::MAX as u64) as i64);
+    let data = crate::ispreport::aggregate(text.lines(), now, &local);
+    let newest = data.runs.iter().max_by_key(|r| r.at);
+    let target = newest.map(|r| core::clean_name(&resolve::clean_name(&r.target), HOST_CAP)).unwrap_or_else(|| core::clean_name(arg, HOST_CAP));
+    let ipv6 = newest.map_or(p.flag("--ipv6"), |r| r.addr.is_ipv6());
+    let iso = |ms: u64| svc.iso(ms.min(i64::MAX as u64) as i64);
+    let ms3 = |us: f64| round3(us);
+    let agg = |h: &crate::ispreport::HopAgg, ttl: Option<u8>| {
+        obj! {
+            "ttl" => ttl.map(u64::from),
+            "address" => h.addr().map(|a| a.to_string()),
+            "sent" => h.sent,
+            "received" => h.recv,
+            "loss_pct" => core::pct(h.sent - h.recv, h.sent),
+            "avg_ms" => h.avg_ms().map(ms3),
+            "p50_ms" => h.pct(0.50).map(ms3),
+            "p95_ms" => h.pct(0.95).map(ms3),
+            "p99_ms" => h.pct(0.99).map(ms3),
+            "worst_ms" => (h.recv > 0).then(|| ms3(f64::from(h.max) / 1000.0)),
+        }
+    };
+    let end = data.last().unwrap_or(now);
+    let mut outages: Vec<&crate::isplog::OutageRec> = data.outages.values().collect();
+    outages.sort_by_key(|o| std::cmp::Reverse(o.start));
+    let length = |o: &crate::isplog::OutageRec| o.end.unwrap_or(end).max(o.start) - o.start;
+    let outage_ms: u64 = outages.iter().map(|o| length(o)).sum();
+    let limit = p.number("--limit").map_or(OUTAGES_DEFAULT as usize, |n| n as usize);
+    let rows: Vec<J> = outages
+        .iter()
+        .take(limit)
+        .map(|o| {
+            obj! {
+                "from" => iso(o.start),
+                "to" => o.end.map(iso),
+                "length_s" => length(o) / 1000,
+                "ongoing" => o.end.is_none(),
+                "ttl" => u64::from(o.ttl),
+                "destination" => o.dest,
+                "break_ttl" => o.hop.map(u64::from),
+                "break_address" => o.addr.map(|a| a.to_string()),
+                "zone" => crate::isplog::Zone::known_code(&o.zone),
+                "words" => core::clean_name(&o.words, 300),
+                "note" => o.note.as_deref().map(|n| core::clean_name(n, 120)),
+            }
+        })
+        .collect();
+    let mut gaps = data.gaps();
+    let gaps_total = gaps.len();
+    gaps.reverse();
+    let gap_rows: Vec<J> = gaps.iter().take(50).map(|(a, b)| obj! { "from" => iso(*a), "to" => iso(*b) }).collect();
+    let dest_ttl = data.dest_ttl();
+    let hop_rows: Vec<J> = data.hops.iter().map(|(t, h)| agg(h, Some(*t))).collect();
+    let dns = |d: &crate::ispreport::DnsAgg| obj! { "checks" => d.checks.len(), "failed" => d.failed() };
+    let span = match (data.first(), data.last()) {
+        (Some(a), Some(b)) => obj! { "from" => iso(a), "to" => iso(b) },
+        _ => J::Null,
+    };
+    let summary = match (data.first(), data.last()) {
+        (Some(a), Some(b)) => {
+            let n = outages.len();
+            let outs = match n {
+                0 => "no outages".to_string(),
+                1 => format!("1 outage, {} in all", crate::ispreport::dur(outage_ms)),
+                n => format!("{n} outages, {} in all", crate::ispreport::dur(outage_ms)),
+            };
+            let dest = match core::pct(data.dest.sent - data.dest.recv, data.dest.sent) {
+                Some(l) => format!("; the destination lost {l} % of {} probes", data.dest.sent),
+                None => String::new(),
+            };
+            format!("The log spans {} ({} minutes): {outs}{dest}; DNS failed {} times through Windows and {} times at the public resolver.", crate::ispreport::dur(b - a), data.minutes.len(), data.sys.failed(), data.public.failed())
+        }
+        _ => "The log holds no minutes yet.".to_string(),
+    };
+    let (log_text, lossy) = core::lossy_os(shown.as_os_str());
+    let mut result = J::result(
+        summary,
+        vec![
+            ("source", J::from(source)),
+            ("log", J::from(log_text)),
+            ("target", J::from(target.as_str())),
+            ("family", J::from(if ipv6 { "6" } else { "4" })),
+            ("span", span),
+            ("minutes", J::from(data.minutes.len())),
+            ("gaps", J::Arr(gap_rows)),
+            ("gaps_total", J::from(gaps_total)),
+            ("runs", J::from(data.runs.len())),
+            ("outages", J::Arr(rows)),
+            ("outages_total", J::from(outages.len())),
+            ("outage_s", J::from(outage_ms / 1000)),
+            ("destination", if data.dest.sent > 0 { agg(&data.dest, dest_ttl) } else { J::Null }),
+            ("hops", J::Arr(hop_rows)),
+            ("dns", obj! { "system" => dns(&data.sys), "public" => dns(&data.public) }),
+            ("skipped", J::from(data.skipped)),
+        ],
+    );
+    if lossy {
+        result.set("lossy", true);
+    }
+    let Some(out) = call.file("--report") else { return Ok(Outcome::ok(result)) };
+    let csv = out.path.shown().extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    let known = Known::default();
+    let ctx = crate::ispreport::Ctx { target: &target, ipv6, known: &known, names: false, local: &local, now, left_out: None, dropped: 0 };
+    let body = if csv { crate::ispreport::csv(&data, &ctx, &(svc.csv_format)()) } else { crate::host::clipboard_text(&crate::ispreport::text(&data, &ctx)) };
+    result.set("report_file", core::lossy_os(out.path.shown().as_os_str()).0);
+    match call.write("--report", body.as_bytes()) {
+        Ok(()) => Ok(Outcome::ok(result)),
+        Err(f) => Ok(Outcome { result: Some(result), error: Some(Failure { state: f.state.or(Some("report_failed")), detail: f.detail, ..Failure::new("partial", "The report was made, but its file could not be written.").with_path(&out.path.shown()) }) }),
+    }
+}
+
+/// `isp-report` with no log: the window's logs (its `logs` folder, names as the window makes
+/// them) and the background runs' (`<id>.isp*`, the newest generation of each), each read and
+/// checked (`logfile::scan`) for its span, newest first.
+fn isp_logs(svc: &Services) -> Result<J, Failure> {
+    let now = (svc.now_ms)().max(0) as u64;
+    let iso = |ms: u64| svc.iso(ms.min(i64::MAX as u64) as i64);
+    let mut rows: Vec<(Option<std::time::SystemTime>, J)> = Vec::new();
+    let row = |source: &str, shown: &Path, size: u64, read: Result<Vec<u8>, guard::ReadRefusal>, run_id: Option<&str>, host: Option<(&str, bool)>| {
+        let scan = read.ok().and_then(|b| crate::logfile::scan(&b, now).ok());
+        obj! {
+            "source" => source,
+            "log" => core::lossy_os(shown.as_os_str()).0,
+            "run_id" => run_id,
+            "host" => host.map(|h| h.0),
+            "family" => host.map(|h| if h.1 { "6" } else { "4" }),
+            "size_bytes" => size,
+            "from" => scan.as_ref().and_then(|s| s.oldest).map(iso),
+            "to" => scan.as_ref().and_then(|s| s.newest).map(iso),
+            "records" => scan.as_ref().map(|s| s.records),
+            "skipped" => scan.as_ref().map(|s| s.skipped),
+            "damaged" => scan.is_none(),
+        }
+    };
+    // The window's logs.
+    match guard::own_folder(&svc.paths.local_data, &["logs"], false) {
+        Ok(own) => {
+            for e in own.list(100_000).map(|l| l.entries).unwrap_or_default() {
+                let Some(name) = e.name.to_str().filter(|_| e.is_plain_file()) else { continue };
+                let Some(host) = window_log_name(name) else { continue };
+                let shown = shown_place(&own.path().join(name), svc);
+                rows.push((e.modified, row("window", &shown, e.size, own.read_capped(name, crate::logfile::READ_MAX), None, Some(host))));
+            }
+        }
+        Err(guard::WalkRefusal::Missing { .. }) => {}
+        Err(r) => return Err(own_walk_refusal(r, &svc.paths.local_data.join("logs"))),
+    }
+    // The runs' logs.
+    let cfg = svc.runs_config();
+    match cli_runs::runs_folder(&cfg, false) {
+        Ok(f) => {
+            let entries = f.held().and_then(|h| guard::list_at(h, 100_000).ok()).map(|l| l.entries).unwrap_or_default();
+            let mut newest: std::collections::BTreeMap<String, (u32, guard::Entry)> = std::collections::BTreeMap::new();
+            for e in entries.into_iter().filter(|e| e.is_plain_file()) {
+                let Some(name) = e.name.to_str() else { continue };
+                let Some(id) = name.get(..20).filter(|id| cli_runs::is_id(id)) else { continue };
+                let Some(g) = isp_generation(id, name) else { continue };
+                if newest.get(id).is_none_or(|(have, _)| g > *have) {
+                    newest.insert(id.to_string(), (g, e));
+                }
+            }
+            for (id, (g, e)) in newest {
+                let name = isp_name(&id, g);
+                let shown = f.path().map_or_else(|| cfg.dir.join(&name), |d| shown_place(&d.join(&name), svc));
+                rows.push((e.modified, row("run", &shown, e.size, f.read_capped(&name, crate::logfile::READ_MAX), Some(&id), None)));
+            }
+        }
+        Err(r) if r.code == "not_found" => {}
+        Err(r) => return Err(from_refusal(r)),
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    let total = rows.len();
+    let (window, run) = (rows.iter().filter(|r| r.1.get("source").and_then(J::as_str) == Some("window")).count(), rows.iter().filter(|r| r.1.get("source").and_then(J::as_str) == Some("run")).count());
+    let listed: Vec<J> = rows.into_iter().take(LOGS_MAX).map(|r| r.1).collect();
+    let summary = match total {
+        0 => "There are no ISP logs.".to_string(),
+        n => format!("{n} ISP log{}: {window} kept by the window, {run} by background runs.", if n == 1 { "" } else { "s" }),
+    };
+    Ok(J::result(summary, vec![("logs", J::Arr(listed)), ("logs_total", J::from(total)), ("more", J::from(total > LOGS_MAX))]))
 }
 
 // ---------- rebuilding a run file (status, runs) ----------
@@ -2376,6 +2974,10 @@ impl Report {
             events_total: u(r, "events_total").filter(|t| *t >= events.len() as u64)?,
             events,
             mtu,
+            isp: match r.get("isp") {
+                None => None,
+                Some(i) => Some(IspRep { minutes: u(i, "minutes")?, outages: u(i, "outages")?, unwritten: u(i, "unwritten")? }),
+            },
         })
     }
 }

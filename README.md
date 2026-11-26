@@ -17,9 +17,10 @@ native Slint interface, with no browser engine inside: one small exe.
 - Settings in `%APPDATA%\com.tedkj.vibetrace`, and the ISP log, up to 7 days of it, in
   `%LOCALAPPDATA%\com.tedkj.vibetrace`.
 - Reports and exports only where you save them.
-- The command line's background traces (`VibeTrace-cli.exe start run`) keep their run files, locks
-  and temporary files in `%LOCALAPPDATA%\com.tedkj.vibetrace\runs` (run files go after 30 days).
-  The command line never touches the window's settings, recent targets or ISP logs.
+- The command line's background traces (`VibeTrace-cli.exe start run`) keep their run files, locks,
+  temporary files and, with `--isp`, their own ISP log in `%LOCALAPPDATA%\com.tedkj.vibetrace\runs`
+  (they go after 30 days). The command line never changes the window's settings, recent targets or
+  ISP logs; `isp-report` only reads them.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
   app and leaves your settings and log where they are.
 
@@ -40,7 +41,8 @@ native Slint interface, with no browser engine inside: one small exe.
   default it asks Windows only for the names of public router addresses (`--names public`);
   `--names all` asks for private and link-local ones too, as the window does, and Windows may ask
   those by NetBIOS of the router itself or by LLMNR on the local network. Team Cymru's service only
-  with `--as on`. Its other commands send nothing.
+  with `--as on`. With `start run --isp` it makes the ISP log's two DNS checks every 30 seconds, as
+  the window does (above). Its other commands send nothing.
 
 ## From a script or an AI agent
 
@@ -62,12 +64,12 @@ never advice.
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `run <host> [--for 30s] [--from HH:MM] [--interval 1s] [--size 56] [--max-hops 30] [--family auto\|4\|6] [--names public\|all\|off] [--as on\|off] [--mtu] [--report file.txt\|file.csv] [--limit 100]` | Traces the host for a while, as the window does: every hop's loss and round trips, which loss is real and which is a router rate-limiting its answers, where the loss begins, optionally the path MTU; `--report` saves the window's report |
-| `start run ...`, `status <id>`, `stop <id>`, `runs` | The same trace in the background (one at a time), its answer so far, ending it early, and the list |
+| `start run ... [--isp]`, `status <id>`, `stop <id>`, `runs` | The same trace in the background (up to 4 at a time), its answer so far, ending it early, and the list; `--isp` keeps the window's ISP log for the run (minutes, outages and where they broke, DNS checks every 30 s) in the run's own file |
+| `isp-report [<run id or host>] [--ipv6] [--report file.txt\|file.csv]` | The window's ISP report, from a run's log or from the log the window keeps for a host: outages, every hop's latency and loss, the destination, the DNS checks; `--report` saves the report for your ISP. Without a log: the ISP logs there are |
 
 Every value an option takes is one the window offers (the interval is never under 500 ms), and
-every run ends by `--for` (24 h at most); one background run at a time (a foreground run is
-bounded by its own `--for`). The ISP log, with its report for your ISP, stays in the
-window. Round trips are milliseconds, percentages 0 to 100; a hop's `loss` is `none`, `real`,
+every run ends by `--for` (a week at most); up to 4 background runs at once (a foreground run is
+bounded by its own `--for`). Round trips are milliseconds, percentages 0 to 100; a hop's `loss` is `none`, `real`,
 `rate_limited` or `silent`, and `verdict` is the window's sentence for it. Hop names come from
 reverse DNS, which whoever runs those addresses writes: they are data, cleaned of invisible
 characters and cut to 253 characters, and `summary` never quotes them (only your host, hop
@@ -142,8 +144,8 @@ A real run, trimmed where it says `...`:
 ```
 
 It never opens a window or a dialog, never asks for administrator rights, never checks for
-updates, never changes the window's settings or recent targets and never reads or writes its ISP
-logs. `VibeTrace.exe` itself is unchanged.
+updates, never changes the window's settings or recent targets and never writes its ISP logs
+(`isp-report` reads them). `VibeTrace.exe` itself is unchanged.
 
 ## Download
 
