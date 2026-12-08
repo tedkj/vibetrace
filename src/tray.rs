@@ -85,6 +85,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         });
         return 0;
     }
+    // SAFETY: the arguments are the ones Windows handed this window procedure, passed on as is.
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
@@ -105,6 +106,7 @@ unsafe extern "system" fn session_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             }
             0
         }
+        // SAFETY: the arguments are the ones Windows handed this window procedure, passed on as is.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }
@@ -122,6 +124,9 @@ impl SessionEnd {
     pub fn new(handler: impl Fn() + 'static) -> Option<SessionEnd> {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         let class = crate::host::wide("VibeTraceSession");
+        // SAFETY: the class name is a NUL-terminated string that outlives both calls, the rest of
+        // WNDCLASSEXW may be zero, and session_proc has the window procedure's signature. A null
+        // window is checked before it is used.
         unsafe {
             let inst = GetModuleHandleW(std::ptr::null());
             let wc = WNDCLASSEXW {
@@ -150,6 +155,7 @@ impl SessionEnd {
 impl Drop for SessionEnd {
     fn drop(&mut self) {
         ON_END.with(|m| m.borrow_mut().remove(&(self.hwnd as usize)));
+        // SAFETY: the window this value created on this thread, destroyed once, here.
         unsafe { DestroyWindow(self.hwnd) };
     }
 }
@@ -178,6 +184,9 @@ impl Tray {
     pub fn new(state: State, tip: &str, handler: impl Fn(Event) + 'static) -> Option<std::rc::Rc<Tray>> {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         let class = crate::host::wide("VibeTraceTray");
+        // SAFETY: as in SessionEnd::new: a NUL-terminated class name that outlives the calls, a
+        // zeroed WNDCLASSEXW apart from what is set, wndproc with the right signature, a null
+        // window checked; the TaskbarCreated name lives until the call returns.
         unsafe {
             let inst = GetModuleHandleW(std::ptr::null());
             let wc = WNDCLASSEXW {
@@ -213,6 +222,7 @@ impl Tray {
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
+        // SAFETY: NOTIFYICONDATAW is plain data (integers, arrays, handles): all zeroes is valid.
         let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         d.hWnd = self.hwnd;
@@ -230,6 +240,7 @@ impl Tray {
         d.uCallbackMessage = CALLBACK;
         d.hIcon = self.icon(self.state.get());
         copy_into(&mut d.szTip, &self.tip.borrow());
+        // SAFETY: a filled NOTIFYICONDATAW with its size set, read by the shell during the call.
         unsafe {
             Shell_NotifyIconW(NIM_ADD, &d);
             d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
@@ -249,6 +260,7 @@ impl Tray {
         d.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         d.hIcon = self.icon(s);
         copy_into(&mut d.szTip, tip);
+        // SAFETY: a filled NOTIFYICONDATAW with its size set, read by the shell during the call.
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) } == 0 {
             self.add();
         }
@@ -257,6 +269,8 @@ impl Tray {
     /// A native menu at the pointer; the chosen entry's id, or None. Entries: (id, label);
     /// id 0 is a separator; the first entry is the default (bold).
     pub fn menu(&self, entries: &[(u32, String)]) -> Option<u32> {
+        // SAFETY: a menu made, used and destroyed here; each label a NUL-terminated string alive
+        // for its AppendMenuW call (the menu copies it); the tray's own window as the owner.
         unsafe {
             let m = CreatePopupMenu();
             for (id, label) in entries {
@@ -284,6 +298,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         let d = self.data();
+        // SAFETY: the icon, window and icon handles this tray made, each let go once, here.
         unsafe {
             Shell_NotifyIconW(NIM_DELETE, &d);
             DestroyWindow(self.hwnd);
@@ -413,6 +428,9 @@ pub fn pixels(s: State, n: i32) -> Vec<u8> {
 
 fn make_icon(s: State, n: i32) -> HICON {
     use windows_sys::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject};
+    // SAFETY: BITMAPINFO is plain data; the DIB section is n x n at 32 bits, so its bits hold
+    // n * n * 4 bytes, exactly what pixels() returns, and are checked for null before the copy.
+    // CreateIconIndirect copies both bitmaps, which are then deleted.
     unsafe {
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader = BITMAPINFOHEADER {

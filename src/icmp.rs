@@ -108,6 +108,7 @@ pub struct Icmp;
 /// A socket address for the IP helper calls.
 fn sockaddr_inet(a: IpAddr) -> windows_sys::Win32::Networking::WinSock::SOCKADDR_INET {
     use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_INET};
+    // SAFETY: SOCKADDR_INET is a union of plain socket address structs: all zeroes is valid.
     let mut s: SOCKADDR_INET = unsafe { std::mem::zeroed() };
     match a {
         IpAddr::V4(v) => {
@@ -152,6 +153,7 @@ fn best_interface(dest: IpAddr) -> Option<(u32, u32)> {
     if unsafe { GetBestInterfaceEx((&sa as *const windows_sys::Win32::Networking::WinSock::SOCKADDR_INET).cast(), &mut index) } != 0 {
         return None;
     }
+    // SAFETY: MIB_IPINTERFACE_ROW is plain data (integers, a LUID, arrays): all zeroes is valid.
     let mut row: MIB_IPINTERFACE_ROW = unsafe { std::mem::zeroed() };
     row.Family = if dest.is_ipv6() { AF_INET6 } else { windows_sys::Win32::Networking::WinSock::AF_INET };
     row.InterfaceIndex = index;
@@ -202,6 +204,7 @@ impl Network for Icmp {
         // the rest.
         let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
         row.InterfaceIndex = index;
+        // SAFETY: a row of ours with its index set, for the call to fill in.
         if unsafe { GetIfEntry2(&mut row) } != 0 {
             return None;
         }
@@ -281,8 +284,10 @@ impl Prober for IcmpProber {
                 (n, err, IpAddr::V4(Ipv4Addr::from(r.Address.to_ne_bytes())), r.Status)
             }
             IpAddr::V6(d) => {
+                // SAFETY: SOCKADDR_IN6 is plain data: all zeroes is valid (the address "any").
                 let mut src: SOCKADDR_IN6 = unsafe { std::mem::zeroed() };
                 src.sin6_family = AF_INET6;
+                // SAFETY: as for the source; the family and address are set next.
                 let mut dst: SOCKADDR_IN6 = unsafe { std::mem::zeroed() };
                 dst.sin6_family = AF_INET6;
                 dst.sin6_addr.u.Byte = d.octets();

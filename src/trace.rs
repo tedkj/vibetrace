@@ -92,7 +92,9 @@ pub struct WallClock {
 impl WallClock {
     pub fn now() -> WallClock {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+        // SAFETY: SYSTEMTIME is plain integers, so all zeroes is a valid value.
         let mut t = unsafe { std::mem::zeroed() };
+        // SAFETY: a SYSTEMTIME of ours for the call to fill.
         unsafe { GetLocalTime(&mut t) };
         WallClock { year: t.wYear, month: t.wMonth as u8, day: t.wDay as u8, hour: t.wHour as u8, minute: t.wMinute as u8, second: t.wSecond as u8 }
     }

@@ -334,6 +334,12 @@ impl App {
         let prefs_pending = Arc::new(AtomicUsize::new(0));
         let prefs_tx = prefs_writer(store.clone(), prefs_pending.clone());
         let writer = LogWriter::new(svc.manual, svc.clock.clone());
+        // The ISP log keeps up to 7 days: the logs of hosts no longer traced, last written
+        // longer ago than that, go now, on the log's own thread before its first write.
+        let (logs, now) = (svc.logs.clone(), (svc.clock)());
+        writer.run(move |_| {
+            logfile::prune(&logs, now);
+        });
         let app = Rc::new(App {
             ui: ui.as_weak(),
             svc,

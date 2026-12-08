@@ -15,7 +15,8 @@ native Slint interface, with no browser engine inside: one small exe.
 ## What it keeps on your PC
 
 - Settings in `%APPDATA%\com.tedkj.vibetrace`, and the ISP log, up to 7 days of it, in
-  `%LOCALAPPDATA%\com.tedkj.vibetrace`.
+  `%LOCALAPPDATA%\com.tedkj.vibetrace`. The log of a host you no longer trace is deleted when
+  VibeTrace starts and it was last written more than 7 days before.
 - Reports and exports only where you save them.
 - The command line's background traces (`VibeTrace-cli.exe start run`) keep their run files, locks,
   temporary files and, with `--isp`, their own ISP log in `%LOCALAPPDATA%\com.tedkj.vibetrace\runs`
