@@ -23,7 +23,9 @@ native Slint interface, with no browser engine inside: one small exe.
   (they go after 30 days). The command line never changes the window's settings, recent targets or
   ISP logs; `isp-report` only reads them.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
-  app and leaves your settings and log where they are.
+  two exes, the licence files, the shortcut and that entry, and leaves your settings and log where
+  they are: `%APPDATA%\com.tedkj.vibetrace` and `%LOCALAPPDATA%\com.tedkj.vibetrace`, with the
+  command line's runs in it.
 
 ## What it connects to
 
@@ -35,7 +37,10 @@ native Slint interface, with no browser engine inside: one small exe.
   Both ask for `dns.msftncsi.com`, the name Windows itself uses to test DNS. The second one is how
   the log tells "my ISP's DNS is down" from "the line is down".
 - getvibeware.com, only when you press About's "Check this install": it fetches VibeTrace's signed
-  release list to compare your install with it.
+  release list to compare your install with it. The signature part of the check stays offline, so
+  it does not ask whether the signing certificate was revoked. It compares each file with the
+  signed release list instead. An old copy of that list can hide that a newer version exists. It
+  cannot make a changed file pass.
 - `VibeTrace-cli.exe run` contacts the host and the routers on the way, as a trace in the window
   does. It looks the host up through Windows (your DNS servers and hosts file); a name of one label
   (no dot) may go out by LLMNR or mDNS to every device on the local network, as for any app. By
@@ -75,6 +80,10 @@ bounded by its own `--for`). Round trips are milliseconds, percentages 0 to 100;
 reverse DNS, which whoever runs those addresses writes: they are data, cleaned of invisible
 characters and cut to 253 characters, and `summary` never quotes them (only your host, hop
 numbers and addresses).
+
+A background run (`start run`) leaves the terminal's job when the job allows it, so it keeps
+running after the terminal closes. `stop <id>` ends it. With `--out <file> --overwrite`, the old
+file is gone once the run starts.
 
 A real run, trimmed where it says `...`:
 
@@ -152,7 +161,7 @@ updates, never changes the window's settings or recent targets and never writes 
 
 Get the installer from [Releases](https://github.com/tedkj/vibetrace/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, VibeTrace.exe and its uninstaller are code signed by "Open Source Developer Ted
+The installer, VibeTrace.exe, VibeTrace-cli.exe and the uninstaller are code signed by "Open Source Developer Ted
 Kenneth Johansen" (right-click the file, Properties, Digital Signatures). The certificate is new, so
 Windows SmartScreen may still warn before it runs. Compare the installer's SHA-256 with the one in
 `SHA256SUMS.txt` on the release page:
@@ -161,9 +170,13 @@ Windows SmartScreen may still warn before it runs. Compare the installer's SHA-2
 Get-FileHash .\VibeTrace_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins version 1.99.1, and
+rustup picks it up by itself.
 
 ```sh
 cargo build --release --locked
@@ -172,6 +185,13 @@ cargo build --release --locked
 The app is then at `target\release\vibetrace.exe`, its command line at
 `target\release\vibetrace-cli.exe`. Slint is used as published
 (`vendor/README.md` says why the patched copy it once carried is gone).
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published. `cli_guard.rs`, `cli_core.rs` and
+`cli_runs.rs` are the same files in every VibeWare app that has them, byte for byte. Not every
+app uses every part of them. `cargo audit` reports 0 vulnerabilities and a handful of
+"unmaintained" notices for crates the UI toolkit (Slint) pulls in.
 
 ### Building the installer
 
