@@ -79,6 +79,9 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
+    # This app's own code uses these too (src/trust.rs); the vibeware-cli library lists its
+    # own, and the build merges the two lists.
+    "Win32_Storage_FileSystem",
 ] }
 
 [build-dependencies]
