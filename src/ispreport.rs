@@ -1,4 +1,4 @@
-//! The ISP log report (SPEC §9.6), written for an ISP's support desk: what was measured, how,
+//! The ISP log report, written for an ISP's support desk: what was measured, how,
 //! the outages and where each broke, every hop with latency percentiles, the destination hour
 //! by hour, the DNS checks. Built from the log's lines (the file and what waits to be written),
 //! on the log's own thread. Pure: no I/O here.
@@ -154,7 +154,7 @@ pub struct Data {
     pub runs: Vec<RunRec>,
     /// The UTC minutes that have records.
     pub minutes: BTreeSet<u64>,
-    /// The minutes written right after the log followed the clock forward (R-6).
+    /// The minutes written right after the log followed the clock forward.
     pub stepped: BTreeSet<u64>,
     pub hops: BTreeMap<u8, HopAgg>,
     /// The destination's TTL: how many minutes said each.
@@ -406,7 +406,7 @@ pub fn text(d: &Data, c: &Ctx) -> String {
         Some(a) if a.to_string() != c.target => format!("{} ({a}), {family}", c.target),
         _ => format!("{}, {family}", c.target),
     });
-    // The interfaces the runs left through (R-4), and what a tunnel means for the zones.
+    // The interfaces the runs left through, and what a tunnel means for the zones.
     let mut vias: Vec<(String, ViaKind)> = Vec::new();
     for v in d.runs.iter().filter_map(|r| r.via.as_ref()) {
         let name: String = resolve::clean_name(&v.name).chars().take(64).collect();
@@ -444,7 +444,7 @@ pub fn text(d: &Data, c: &Ctx) -> String {
     for (j, (a, b)) in gaps[from..].iter().enumerate() {
         let k = if j == 0 && from == 0 { "Not logging" } else { "" };
         // A gap that ends where the log followed the clock forward is the PC asleep or the
-        // clock changed (R-6); any other is the log not running.
+        // clock changed; any other is the log not running.
         let why = if d.stepped.contains(b) { "; PC asleep or clock changed" } else { "" };
         kv(&mut out, k, &format!("{} to {} ({}{why})", stamp(&local(*a)), until(*a, *b, local), dur(b - a)));
     }

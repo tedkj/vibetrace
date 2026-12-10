@@ -93,7 +93,7 @@ const COPY_TIMES_MS: i64 = 25 * 3600 * 1000;
 /// windows as the person likes; each run is paced exactly as one window). A fifth `start` is
 /// `busy`.
 const RUN_CAP: usize = cli_runs::DEFAULT_CAP;
-/// `--for` at most: a week, the ISP log's own ring (the window traces until Stop; F25 keeps an end).
+/// `--for` at most: a week, the ISP log's own ring (the window traces until Stop; every job here has an end).
 const MAX_FOR_MS: u64 = 7 * core::DAY_MS;
 /// The ISP log's side file in the runs folder: `<id>.isp`, and after a ring rewrite `<id>.isp<n>`
 /// (the newest generation is the log).
@@ -744,7 +744,7 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
 //
 // Output files (`--out`, `--report`, `start --out`) are core's: checked before the command runs,
 // written with the guard's writers. VibeTrace judges only the run files it reads (`status <file>`,
-// a recorded place: `check`, the path rule's text test, F13), the run file's place as a
+// a recorded place: `check`, the path rule's text test), the run file's place as a
 // background copy takes it (`run_file_place`), and the report a background run writes late
 // (`recheck_report`). It remembers no places, so a share path passes only on a server with a
 // drive letter mapped to it.
@@ -2932,7 +2932,7 @@ fn not_run_file(p: &Path) -> Failure {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`. None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {
     let rewrite = |rf: &cli_runs::RunFile| -> cli_runs::Settled {

@@ -87,10 +87,10 @@ pub fn outcome(from: Option<IpAddr>, status: u32, rtt_us: u32) -> Outcome {
 /// refusal is that). The fake network answers through this too.
 ///
 /// An echo reply counts only from `dest`, the address the probe went to: from any other address
-/// it is not the destination answering, so it is a loss (SNB5, the same rule as VibePing's
+/// it is not the destination answering, so it is a loss (the same rule as VibePing's
 /// `icmp::result`). It neither marks the destination reached nor ends an outage in the ISP log.
 /// An echo with no sender (0.0.0.0 or ::) is not the destination either: a loss too, not a
-/// failure on this computer (APB4, as in VibePing).
+/// failure on this computer (as in VibePing).
 /// Windows itself matches a reply to its request (identifier, sequence).
 pub fn sent_outcome(n: u32, from: IpAddr, status: u32, last_error: u32, dest: IpAddr, rtt_us: u32) -> Outcome {
     if n > 0 && status == IP_SUCCESS && from.is_unspecified() {
@@ -136,7 +136,7 @@ fn from_sockaddr_inet(s: &windows_sys::Win32::Networking::WinSock::SOCKADDR_INET
     }
 }
 
-/// What Windows' path cache has learned for `dest` (R-10): of its rows (destination, interface
+/// What Windows' path cache has learned for `dest`: of its rows (destination, interface
 /// index, PathMtu), only those of the interface the route to `dest` uses (`index`), and only
 /// below that interface's own MTU: a row exists for any destination recently talked to, and
 /// holds the interface MTU until a "too big" lowers it. Another adapter's row (a VPN or
@@ -267,7 +267,7 @@ impl Prober for IcmpProber {
         let len = payload.min(self.payload.len() as u16);
         let data = self.payload.as_ptr().cast();
         let t0 = Instant::now();
-        // The last error is read on the line after each send (FA4/FA17): no reply counted, it
+        // The last error is read on the line after each send: no reply counted, it
         // says why.
         // SAFETY (each GetLastError): no arguments.
         let (n, err, from, status) = match self.dest {
@@ -296,7 +296,7 @@ impl Prober for IcmpProber {
                     Icmp6SendEcho2(self.handle, std::ptr::null_mut(), None, std::ptr::null(), &src, &dst, data, len, &opt, buf, size, self.timeout_ms)
                 };
                 let err = if n > 0 { 0 } else { unsafe { GetLastError() } };
-                // No Icmp6ParseReplies (FA17): that is for the asynchronous form; the
+                // No Icmp6ParseReplies: that is for the asynchronous form; the
                 // synchronous call hands the buffer back parsed, and a second parse can rewrite
                 // a non-echo reply's Status.
                 // SAFETY: zeroed, aligned, at least one ICMPV6_ECHO_REPLY_LH long; the API

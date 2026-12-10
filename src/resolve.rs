@@ -186,8 +186,8 @@ pub fn clean_name(s: &str) -> String {
 /// bidirectional embeddings, overrides, isolates and marks, zero-width spaces and line
 /// separators, the soft hyphen and the Unicode tag characters (U+E0000..U+E007F). The joiners
 /// U+200C (ZWNJ) and U+200D (ZWJ) are not among them: emoji sequences and Persian, Arabic and
-/// Indic names need them (family rule, 2026-10-20). The template's set (VibeTemplate `text.rs`,
-/// IN-VibeTrace-5).
+/// Indic names need them (family rule, 2026-10-20). The template's set
+/// (VibeTemplate `text.rs`).
 pub fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
@@ -358,7 +358,7 @@ pub enum Ask {
 /// What the window shows (in quiet ink) where a name could not be looked up.
 pub const NAME_FAILED: &str = "name lookup failed";
 pub const AS_FAILED: &str = "AS lookup failed";
-/// The origin answered, its AS's name could not be looked up (R2-TRACE-4: not the host column's words).
+/// The origin answered, its AS's name could not be looked up (not the host column's words).
 pub const AS_NAME_FAILED: &str = "AS name lookup failed";
 
 /// What is known about one responder.
@@ -407,7 +407,7 @@ impl Known {
 
     /// Of the lookups `ips` need (names and AS numbers as switched on): how many are not
     /// answered yet, how many could not be answered, and how many were never asked (an address
-    /// the trace did not hand in past its lookup caps, or one the resolver let go: RF4-6). An
+    /// the trace did not hand in past its lookup caps, or one the resolver let go). An
     /// address is in `names` from the moment it is asked, so one missing was not asked, and is
     /// never counted as waiting for an answer.
     pub fn open(&self, ips: impl Iterator<Item = IpAddr>, names: bool, asn: bool) -> (usize, usize, usize) {
@@ -429,16 +429,16 @@ impl Known {
 }
 
 /// Lookups waiting for the resolver thread at most; one past it is "not answered now" and asked
-/// again with the failed ones (IN-VibeTrace-1).
+/// again with the failed ones.
 pub const QUEUE: usize = 256;
 
-/// Addresses the resolver keeps at most, asked and answered (RIN4-5, RF4-6). Past it the one
+/// Addresses the resolver keeps at most, asked and answered. Past it the one
 /// wanted least recently goes, with its names, so a new address is always asked: what bounds
 /// the lookups is the trace (`trace::LOOKUPS_PER_HOP`, `trace::MAX_LOOKED_UP`), and a trace
 /// wants at most 512 addresses, so the running trace's own are never the ones that go.
 pub const MAX_ASKED: usize = 8192;
 
-/// The addresses asked for, least recently wanted first (RF4-6).
+/// The addresses asked for, least recently wanted first.
 #[derive(Default)]
 struct Asked {
     /// Address -> (when last wanted, the (names, AS) switches it was asked with: a bit each).
@@ -513,9 +513,9 @@ impl Resolver {
         }
         let fresh = {
             let mut asked = self.asked.lock().unwrap();
-            // At most MAX_ASKED addresses kept (RIN4-5): `Known::names` gets an address here
+            // At most MAX_ASKED addresses kept: `Known::names` gets an address here
             // and loses it with `asked`, so it stays bounded too, over any number of traces,
-            // and a spent budget never leaves a later trace's hops unasked (RF4-6).
+            // and a spent budget never leaves a later trace's hops unasked.
             let (fresh, gone) = asked.want(ip, 1 << (names as u8 | (asn as u8) << 1));
             let mut k = self.known.lock().unwrap();
             if let Some(old) = gone {
@@ -551,10 +551,10 @@ impl Resolver {
         match &self.tx {
             Some(tx) => {
                 if let Err(std::sync::mpsc::TrySendError::Full(_)) = tx.try_send((ip, names, asn)) {
-                    // The queue is full (IN-VibeTrace-1): not answered now, so asked again with
+                    // The queue is full: not answered now, so asked again with
                     // the failed ones (`retry_failed`), never queued without end.
                     let mut k = self.known.lock().unwrap();
-                    // Only an address still kept (one let go is not brought back: RF4-6).
+                    // Only an address still kept (one let go is not brought back).
                     let Some(n) = k.names.get_mut(&ip) else { return };
                     if names && n.host_ask != Ask::Answered {
                         n.host_ask = Ask::Failed;
@@ -570,7 +570,7 @@ impl Resolver {
 }
 
 /// One address's lookups. `want` puts the address in `Known::names`; an answer for one let go
-/// since (RF4-6) is dropped, never brought back, so the map stays as bounded as `asked`.
+/// since is dropped, never brought back, so the map stays as bounded as `asked`.
 fn work(l: &dyn Lookup, known: &Mutex<Known>, ip: IpAddr, names: bool, asn: bool) {
     let (need_host, need_as) = {
         let k = known.lock().unwrap();
@@ -599,7 +599,7 @@ fn work(l: &dyn Lookup, known: &Mutex<Known>, ip: IpAddr, names: bool, asn: bool
                     let mut k = known.lock().unwrap();
                     let Some(n) = k.names.get_mut(&ip) else { return };
                     n.asn = Some(a);
-                    // A TXT field as sent: cleaned and capped like the names (SNB7).
+                    // A TXT field as sent: cleaned and capped like the names.
                     n.prefix = clean_name(&prefix);
                     k.as_names.contains_key(&a)
                 };
@@ -609,8 +609,8 @@ fn work(l: &dyn Lookup, known: &Mutex<Known>, ip: IpAddr, names: bool, asn: bool
                         if let Some(name) = name {
                             let mut k = known.lock().unwrap();
                             k.as_names.insert(a, clean_name(&name));
-                            // AS names the kept addresses no longer use go now and then
-                            // (RF4-6): at most 2 x MAX_ASKED, cleared at most once per
+                            // AS names the kept addresses no longer use go now and then:
+                            // at most 2 x MAX_ASKED, cleared at most once per
                             // MAX_ASKED new ones.
                             if k.as_names.len() > 2 * MAX_ASKED {
                                 let used: HashSet<u32> = k.names.values().filter_map(|n| n.asn).collect();

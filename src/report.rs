@@ -20,7 +20,7 @@ pub struct Context<'a> {
     pub asn: bool,
     /// Milliseconds the trace ran (since its start or last reset).
     pub ran_ms: u64,
-    /// The path MTU probe of this trace, when one ran (SPEC §10).
+    /// The path MTU probe of this trace, when one ran.
     pub mtu: Option<&'a crate::mtu::Mtu>,
 }
 

@@ -1,4 +1,4 @@
-//! The tray icon while an ISP log runs minimised (SPEC §9.5): VibeBackup's pattern, copied.
+//! The tray icon while an ISP log runs minimised: VibeBackup's pattern, copied.
 //! Shell_NotifyIconW on a small hidden window of the UI thread (winit's message pump
 //! dispatches its messages along with the app's own). Its colour follows the log; left click
 //! brings the window back, right click a native menu. No balloons.
@@ -9,7 +9,7 @@
 //!
 //! Windows ending the session is heard by `SessionEnd`, a hidden window of its own that lives as
 //! long as the app, whatever is on screen: winit does not pass WM_ENDSESSION on, and the tray's
-//! window exists only while the app sits in the tray (R-5).
+//! window exists only while the app sits in the tray.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -378,7 +378,7 @@ fn colour(s: State) -> [u8; 3] {
 
 // The app's mark (Stairs, assets/icon.svg) on the 24 grid, as regions: the full-bleed tile with
 // its cut corner, the small block (3..7, 17.8..21.8) and the stairs: a 2.4 stroke along
-// 7,19.8 H9.2 V13.8 H15.2 V7.8 H21, mitered (square outer corners), butt ends.
+// 7,19.8 H9.2 V13.8 H15.2 V7.8 H21.0, mitered (square outer corners), butt ends.
 fn in_tile(x: f32, y: f32) -> bool {
     (0.0..=24.0).contains(&x) && (0.0..=24.0).contains(&y) && x - y <= 18.0
 }

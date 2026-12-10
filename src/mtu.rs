@@ -1,4 +1,4 @@
-//! Path MTU per hop (SPEC §10): the largest packet (total IP size) that gets to each hop of the
+//! Path MTU per hop: the largest packet (total IP size) that gets to each hop of the
 //! path, and where the size drops, with DF-set ICMP echoes (IPv4) through the same ICMP API as
 //! the trace. No admin rights.
 //!
@@ -75,7 +75,7 @@ pub enum Why {
     Silent,
     /// A router answered big probes with an unreachable ("prohibited by a filter", "host
     /// unreachable": its ICMP status) while small ones got through: it refuses packets over
-    /// the size (a filter on size, R-14), and the scan goes on past it.
+    /// the size (a filter on size), and the scan goes on past it.
     Refused { from: IpAddr, status: u32 },
     /// Windows' path cache held a smaller path MTU (learned before the run, or from other
     /// traffic meanwhile; the cause is not known): where it drops is not known.
@@ -464,7 +464,7 @@ impl Mtu {
                 let need = strikes(p);
                 if let Some((from, status)) = self.check.refused {
                     // Small ones get through where the size was refused: a filter on size at
-                    // this hop (R-14). Not an error: the largest size it lets through is
+                    // this hop. Not an error: the largest size it lets through is
                     // searched, and the scan goes on from there.
                     let s = self.trying();
                     self.check = Check::default();
@@ -544,7 +544,7 @@ impl Mtu {
                 }
             }
             // A big probe refused ("prohibited", "host unreachable"): a small one tells whether
-            // that is the size or the path (R-14).
+            // that is the size or the path.
             Outcome::Reply { kind: Kind::Unreachable(s), from, .. } if !p.small => {
                 self.check = Check { refused: Some((from, s)), small_due: true, ..Check::default() };
             }
@@ -586,7 +586,7 @@ impl Mtu {
     pub fn drop_words(&self, d: &Drop) -> String {
         let size = d.size.map_or_else(|| "some sizes".to_string(), |s| format!("{s} bytes"));
         // The hops between were not measured: "do not answer" only when none of them answers
-        // pings (NET2-4); a lossy or busy one does answer.
+        // pings; a lossy or busy one does answer.
         let from = d.after.map_or(0, |a| a + 1);
         let quiet = d.hop.is_some_and(|h| (from..h).all(|j| self.hops[j].state == HopState::Silent));
         let why = if quiet { "do not answer pings" } else { "could not be measured" };

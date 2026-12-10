@@ -1,4 +1,4 @@
-//! The ISP log's pure core (SPEC §9): what goes into a minute record, the records on disk, the
+//! The ISP log's pure core: what goes into a minute record, the records on disk, the
 //! latency histogram the percentiles come from, the outage rule, and where an outage broke.
 //! No threads, no clocks, no I/O: the trace feeds it, `logfile` stores it, `ispreport` reads it.
 
@@ -157,7 +157,7 @@ pub struct RunRec {
     pub timeout_ms: u32,
     pub max_hops: u8,
     pub version: String,
-    /// The interface the trace left through when the log began (R-4; none in older logs, or
+    /// The interface the trace left through when the log began (none in older logs, or
     /// when Windows could not say).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<Via>,
@@ -218,7 +218,7 @@ pub struct MinRec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dp: Vec<DnsVal>,
     /// The clock jumped forward before this minute while logging (the PC slept, or the clock
-    /// was set forward: the log followed the wall clock, R-6): a gap before it is that.
+    /// was set forward: the log followed the wall clock): a gap before it is that.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stepped: bool,
 }
@@ -564,7 +564,7 @@ impl Zone {
 
     /// A zone code read back from a log file, as one of the codes VibeTrace writes; anything
     /// else (a hand-edited or hostile file) is "" (somewhere not known), so it never reaches a
-    /// report or the CSV as it was (IN-VibeTrace-2).
+    /// report or the CSV as it was.
     pub fn known_code(code: &str) -> &'static str {
         [Zone::ThisComputer, Zone::Router, Zone::OwnNetwork, Zone::IspEdge, Zone::InsideIsp, Zone::BeyondIsp, Zone::PastEdge, Zone::Destination].into_iter().map(Zone::code).find(|c| *c == code).unwrap_or("")
     }
@@ -635,7 +635,7 @@ pub fn zone_of(hops: &[HopLook], k: usize) -> Zone {
     }
 }
 
-/// Where an outage broke (SPEC §9.3): `hops` up to and including the reference, the outage's
+/// Where an outage broke: `hops` up to and including the reference, the outage's
 /// per-hop probes and replies, the reference's index and whether it is the destination, and
 /// the ICMP words when probes could not leave this computer.
 pub fn locate(hops: &[HopLook], o: &Outage, local: Option<&str>) -> Located {
@@ -666,7 +666,7 @@ pub fn locate(hops: &[HopLook], o: &Outage, local: Option<&str>) -> Located {
     let a = addr_of(k);
     let at = a.map(|a| a.to_string()).unwrap_or_else(|| "no address".into());
     let n = k + 1;
-    // Hops just before it that never answer pings: the break may be at one of them (R-9).
+    // Hops just before it that never answer pings: the break may be at one of them.
     let quiet = (0..k).rev().take_while(|i| !hops.get(*i).is_some_and(|h| h.answers)).count();
     let maybe = match quiet {
         0 => String::new(),

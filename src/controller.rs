@@ -90,7 +90,7 @@ impl Services {
     /// `main` hands in the exe's `net::fetch_release_list`, and is the only place that names it.
     pub fn system(logs: PathBuf, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
-        // could replace it, and handed to every check (FED3, RVD7).
+        // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
             net: Arc::new(crate::icmp::Icmp),
@@ -128,7 +128,7 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -183,7 +183,7 @@ fn prefs_writer(store: Store<Prefs>, pending: Arc<AtomicUsize>) -> Sender<()> {
 /// At exit (and in tests): let the prefs writer take every change waiting (at most `limit`), then
 /// write what is unwritten onto the file as it is now, on a thread of its own, waited for at most
 /// `limit` too: a prefs file on a share that stopped answering never holds the window's thread
-/// for good (VibePing PING-8, review X15CON-4). A file that still cannot be read gets nothing (the
+/// for good. A file that still cannot be read gets nothing (the
 /// change is lost, the other instance's prefs are not). When either wait gives up, the store is
 /// stopped (`Store::stop`): after this returns, the only write that can still land is one already
 /// inside `write_atomic` at that moment (whole or not at all; the folder made if missing, so a
@@ -213,7 +213,7 @@ fn finish_prefs_of(store: &Store<Prefs>, pending: &AtomicUsize, limit: Duration)
 /// types it offers.
 pub type SaveAs = Box<dyn Fn(&str, SaveOffer) -> Option<(PathBuf, SaveKind)>>;
 
-/// The ISP log of the running trace (SPEC §9).
+/// The ISP log of the running trace.
 struct LogRun {
     /// Its number: the DNS checks' answers carry it.
     run: u64,
@@ -906,7 +906,7 @@ impl App {
     /// The report as text or CSV, or None before the first trace.
     pub fn report(&self, csv: bool) -> Option<String> {
         // Responders that appeared since the last redraw are asked first, so the report counts
-        // them as not answered yet, not as never looked up (RF4-6).
+        // them as not answered yet, not as never looked up.
         self.feed_resolver();
         let st = self.st.borrow();
         let sess = st.session.as_ref()?;
@@ -952,7 +952,7 @@ impl App {
         let csv = kind == SaveKind::Csv;
         let Some(body) = self.report(csv) else { return };
         let body = if csv { body } else { crate::host::clipboard_text(&body) };
-        // Written on the writer's thread, as the ISP report (X15CON-6): a drive that went away
+        // Written on the writer's thread, as the ISP report: a drive that went away
         // keeps that thread waiting, never the window; said from the tick.
         let seq = {
             let mut st = self.st.borrow_mut();
@@ -1015,7 +1015,7 @@ impl App {
             let mut t = trace.lock().unwrap();
             // The wall clock is only followed while logging: a sleep while tracing un-logged
             // left the anchor stale. Follow it now, before the log begins, so an outage already
-            // under way is dated from the log's real start (NET3-1).
+            // under way is dated from the log's real start.
             if at > t.unix(now) + CLOCK_STEP_MS {
                 t.reanchor(now, at);
             }
@@ -1041,7 +1041,7 @@ impl App {
             st.logged.push(key);
         }
         drop(st);
-        // The interface the trace leaves through (R-4) is read on the log's thread (an IP
+        // The interface the trace leaves through is read on the log's thread (an IP
         // helper call: never on the window's), right before the record goes out, in order.
         let net = self.svc.net.clone();
         self.writer.run(move |disk| {
@@ -1178,7 +1178,7 @@ impl App {
         self.writer.sync(Duration::from_secs(3));
     }
 
-    /// The ISP report (SPEC §9.6): everything up to now goes to the log first (the minute being
+    /// The ISP report: everything up to now goes to the log first (the minute being
     /// filled too, an open outage as still on), then the log's thread reads the log, adds it up
     /// and writes the report: never the window's thread.
     fn isp_report(&self, out: PathBuf, csv: bool) {
@@ -1375,7 +1375,7 @@ impl App {
                 link: None,
                 cached: None,
                 // Each hop's normal loss as the outage rule sees it: its newest outcomes,
-                // outages left out (NET2-2), never the trace's lifetime with them in.
+                // outages left out, never the trace's lifetime with them in.
                 loss: (0..=r).map(|k| mtu_loss(&t, k)).collect(),
             };
             let net = self.svc.net.clone();
@@ -1438,7 +1438,7 @@ impl App {
         let installed = true;
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {
@@ -2202,7 +2202,7 @@ fn detail(t: &Trace, p: &PathView, i: usize, elapsed: u64, w: f32, h: f32) -> De
     d
 }
 
-/// "1 hop", "2 hops" (copy-ux F14: no "1 hops").
+/// "1 hop", "2 hops" (no "1 hops").
 fn count(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }

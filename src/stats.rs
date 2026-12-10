@@ -13,8 +13,8 @@ pub const HISTORY: usize = 1200;
 pub const ROUTE_WINDOW: usize = 10;
 /// The most addresses one hop keeps apart (a load-balanced hop answers from a handful): replies
 /// from any further address are counted together in `Responders::other`, so forged or rotating
-/// sources over a days-long ISP log cannot grow the list, the lookups or the scans of it
-/// (IN-VibeTrace-1).
+/// sources over a days-long ISP log cannot grow the list, the lookups or the scans
+/// of it.
 pub const MAX_RESPONDERS: usize = 16;
 /// What a hop's normal loss is taken to be before it is known: as if `PRIOR_SENT` probes had
 /// lost `PRIOR_LOST` (30 %). The outage rule and the path MTU's black-hole check judge losses

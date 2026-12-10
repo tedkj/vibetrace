@@ -72,7 +72,7 @@ pub trait Network: Send + Sync {
     fn cached_mtu(&self, _dest: IpAddr) -> Option<u32> {
         None
     }
-    /// The interface this computer reaches `dest` through, if Windows says (R-4).
+    /// The interface this computer reaches `dest` through, if Windows says.
     fn via(&self, _dest: IpAddr) -> Option<crate::isplog::Via> {
         None
     }
@@ -149,10 +149,10 @@ pub struct Event {
 }
 
 /// Addresses one hop hands to the name and AS lookups at most: its listed responders and as many
-/// route changes again (RIN4-5). A forger rotating sources gets a new address listed every
+/// route changes again. A forger rotating sources gets a new address listed every
 /// ROUTE_WINDOW replies; past this, no new lookup is queued for that hop.
 pub const LOOKUPS_PER_HOP: usize = 2 * crate::stats::MAX_RESPONDERS;
-/// Addresses one trace hands to the lookups at most, all hops together (RIN4-5). A real path is
+/// Addresses one trace hands to the lookups at most, all hops together. A real path is
 /// well under 100.
 pub const MAX_LOOKED_UP: usize = 512;
 
@@ -221,11 +221,11 @@ pub struct Trace {
     pub started_unix: u64,
     /// The anchors before that: (until session ms, UTC ms at session time 0), oldest first.
     /// Every session time is dated by the anchor in force when it was: a loss sent before a
-    /// sleep stays before it, whenever the rule or the window gets to it (NET2-3).
+    /// sleep stays before it, whenever the rule or the window gets to it.
     pub earlier: Vec<(u64, u64)>,
     /// Some hop has answered (since the start, resets aside).
     pub answered: bool,
-    /// The ISP log, while it runs (SPEC §9).
+    /// The ISP log, while it runs.
     pub log: Option<LogState>,
     /// Per hop index, its newest outcomes as the log counts them: (session ms, answered; an
     /// "unreachable" is no answer), at most `isplog::SEEN`. Kept logging or not, so a log
@@ -265,7 +265,7 @@ impl Trace {
         let at = at_ms.saturating_sub(self.origin_ms);
         // While logging, a probe that cannot leave this computer after the path has answered
         // is the network gone (the adapter down, no route): a loss at every hop, and an outage
-        // of "this computer", never a stop (SPEC §9.3).
+        // of "this computer", never a stop.
         let (outcome, local) = match outcome {
             Outcome::Failed(s) if self.log.is_some() && self.answered => (Outcome::Lost, Some(s)),
             o => (o, None),
@@ -327,8 +327,8 @@ impl Trace {
                 if let (true, Some(status)) = (new_unreachable, unreachable) {
                     self.push_event(Event { hop: i, at_ms: at, kind: EventKind::Unreachable { from, status } });
                 }
-                // Only a listed responder is looked up (IN-VibeTrace-1: the rest are "other"),
-                // and at most LOOKUPS_PER_HOP per hop and MAX_LOOKED_UP in all (RIN4-5): an
+                // Only a listed responder is looked up (the rest are "other"),
+                // and at most LOOKUPS_PER_HOP per hop and MAX_LOOKED_UP in all: an
                 // address that rotates in by holding the hop for a window is still listed and
                 // its route change shown, but past either cap it is not looked up.
                 if self.hops[i].responders.has(from)
@@ -372,7 +372,7 @@ impl Trace {
         self.earlier.push((now_ms, self.started_unix));
         self.started_unix = wall.saturating_sub(now_ms);
         // While logging, the minute after the jump says so: the gap before it is the PC asleep
-        // or the clock changed, not the log stopped (R-6).
+        // or the clock changed, not the log stopped.
         if let Some(log) = &mut self.log {
             log.steps.push(wall);
         }
@@ -504,7 +504,7 @@ impl Trace {
             }
             let acc = log.minutes.remove(&m).expect("first key");
             let mut rec = acc.rec(m, dest_now);
-            // The first minute that ends after a jump of the clock carries it (R-6).
+            // The first minute that ends after a jump of the clock carries it.
             let end = (m + 1) * 60_000;
             if log.steps.iter().any(|w| *w < end) {
                 rec.stepped = true;

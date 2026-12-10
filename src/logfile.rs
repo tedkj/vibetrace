@@ -1,4 +1,4 @@
-//! The ISP log on disk (SPEC §9.2): one JSON-lines file per target and family in
+//! The ISP log on disk: one JSON-lines file per target and family in
 //! `%LOCALAPPDATA%\com.tedkj.vibetrace\logs`, a ring across runs (7 days, 16 MiB), written by the
 //! log's own thread, never the window's.
 //!
@@ -28,8 +28,8 @@ pub const CAP_BYTES: u64 = 16 * 1024 * 1024;
 pub const KEEP_BYTES: u64 = 12 * 1024 * 1024;
 /// The most of a log file ever read: the ring keeps it under CAP_BYTES, and the last write
 /// before a rewrite can pass it by a little. A larger file is not one VibeTrace wrote (replaced,
-/// or grown by another program): it counts as damaged and is never read whole
-/// (IN-VibeTrace-3).
+/// or grown by another program): it counts as damaged and is never read
+/// whole.
 pub const READ_MAX: u64 = CAP_BYTES + 4 * 1024 * 1024;
 
 /// A log file, at most READ_MAX bytes: larger is InvalidData (damaged).
@@ -43,7 +43,7 @@ fn read_log(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 /// The log opened to write at the end we know: read and write, created when missing. Not an
 /// append handle: on Windows that one lacks FILE_WRITE_DATA, so a failed append could never be
-/// cut back (`set_len` is refused). Others may read it meanwhile, never write (RVB3): another
+/// cut back (`set_len` is refused). Others may read it meanwhile, never write: another
 /// instance logging the same target cannot open it to write between this handle's length check
 /// and the end of its write or cut-back; its minutes wait in memory until its next write.
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {

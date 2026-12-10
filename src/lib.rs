@@ -95,7 +95,7 @@ impl Prefs {
         }
         // Shown in the window as they are: each must still be a target the box would take
         // (`clean_target`: no invisible characters, no spaces) and a DNS name's length at most
-        // (IN-VibeTrace-6).
+        // 253 characters.
         self.recent = std::mem::take(&mut self.recent).into_iter().filter_map(|r| resolve::clean_target(&r).ok()).filter(|h| h.chars().count() <= 253).take(RECENT).collect();
         self
     }
@@ -131,8 +131,8 @@ impl Prefs {
 
 /// The command line, `VibeTrace.exe [<host>]` (`args` with the exe's own name first): the
 /// target, any units (one that is not Unicode is shown with U+FFFD and refused by the target
-/// check, never a panic at start, IN-VibeTrace-4); None when there is none or it is blank.
-/// Err (SUP-2, the family rule: main ends the process with exit code 2 before any window or
+/// check, never a panic at start); None when there is none or it is blank.
+/// Err (the family rule: main ends the process with exit code 2 before any window or
 /// file) for what the app does not take: a second argument, or an option (`--...`; no host
 /// name or address starts with a dash).
 pub fn target_arg(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<String>, String> {

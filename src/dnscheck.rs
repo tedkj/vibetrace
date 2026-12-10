@@ -1,4 +1,4 @@
-//! The ISP log's DNS checks (SPEC §9.4): every 30 s one lookup through the system resolver
+//! The ISP log's DNS checks: every 30 s one lookup through the system resolver
 //! (`DnsQuery_W`, past its cache and the hosts file: what applications get) and one through a
 //! public resolver over our own UDP query (1.1.1.1), so "my ISP's DNS is down" can be told from
 //! "the line is down". Any answer counts as working, "no such name" included; a server failure,

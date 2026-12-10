@@ -32,7 +32,7 @@ pub struct FakeHop {
     pub mtu_every: Option<u32>,
     mtu_count: Arc<AtomicU32>,
     /// This router refuses to forward packets over this size, answering with this ICMP status
-    /// ("prohibited", "host unreachable": a size-selective filter, R-14); ones it would forward
+    /// ("prohibited", "host unreachable": a size-selective filter); ones it would forward
     /// smaller, or that end here, pass.
     pub refuse_over: Option<(u32, u32)>,
 }
@@ -158,7 +158,7 @@ pub struct FakeNet {
     pub dest_mtu_every: Option<u32>,
     dest_mtu_count: Arc<AtomicU32>,
     pub cache: Arc<Mutex<Option<u32>>>,
-    /// The interface this computer reaches the target through (R-4; None: Windows did not say).
+    /// The interface this computer reaches the target through (None: Windows did not say).
     pub via: Option<crate::isplog::Via>,
     round: Arc<AtomicU32>,
 }
