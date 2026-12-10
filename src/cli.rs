@@ -751,8 +751,17 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
     let p = call.parsed();
     // Everything but a foreground run lives in the local data folder (the runs folder, ISP logs);
     // the settings folder is never opened here, so only the data folder off this PC refuses.
-    if !(p.name() == "run" && p.started_by().is_none()) && !guard::on_this_pc(&svc.paths.local_data) {
+    let needs_own = !(p.name() == "run" && p.started_by().is_none());
+    if needs_own && !guard::on_this_pc(&svc.paths.local_data) {
         return Outcome::fail(profile_off_pc());
+    }
+    // A portable copy's VibeTrace-data that is a link is refused for every command that uses it:
+    // the shared library would go through it.
+    if needs_own
+        && let Some(dir) = &svc.portable
+        && crate::portable::data_root_is_link(dir)
+    {
+        return Outcome::fail(Failure::refused("VibeTrace-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&dir.join(crate::portable::DATA)));
     }
     // A fresh portable copy whose window never ran has no VibeTrace-data yet: it is made right before
     // the first write (a background run's files). A failure is left to the writer, which then
