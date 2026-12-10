@@ -20,6 +20,7 @@ pub mod ispreport;
 pub mod launch;
 pub mod logfile;
 pub mod mtu;
+pub mod portable;
 pub mod prefs;
 pub mod report;
 pub mod resolve;
@@ -44,7 +45,8 @@ pub const MAX_HOPS: [u8; 3] = [15, 30, 64];
 /// Recent targets remembered.
 pub const RECENT: usize = 12;
 
-/// What the window remembers between runs (prefs.json in %APPDATA%\com.tedkj.vibetrace).
+/// What the window remembers between runs (prefs.json in %APPDATA%\com.tedkj.vibetrace, or in
+/// VibeTrace-data\config beside a portable exe).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {

@@ -9,6 +9,7 @@ pub use crate::host::{SaveKind, SaveOffer};
 use crate::isplog::{HopLook, Outage, OutageRec, Record, RunRec};
 use crate::logfile::{self, LogWriter};
 use crate::mtu::{MtuRun, Plan};
+use crate::portable::Mode;
 use crate::prefs::{Change, Store, write_atomic};
 use crate::report::{self, Context};
 use crate::resolve::{self, Family, Lookup, Resolver};
@@ -61,7 +62,8 @@ pub struct Services {
     /// UTC milliseconds now, and the local time of one (the ISP log and its report).
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub local: Arc<dyn Fn(u64) -> WallClock + Send + Sync>,
-    /// Where the ISP logs live (%LOCALAPPDATA%\com.tedkj.vibetrace\logs).
+    /// Where the ISP logs live (%LOCALAPPDATA%\com.tedkj.vibetrace\logs, or VibeTrace-data\local\logs
+    /// beside a portable exe).
     pub logs: PathBuf,
     /// The ISP log's DNS checks.
     pub dns: Arc<dyn DnsChecker>,
@@ -80,7 +82,12 @@ pub struct Services {
     pub fetch: Fetcher<str, Fetched>,
     /// What the check holds the list to: the app, its version, the list's key, the code signer.
     pub release: Release,
+    /// Installed, or portable (settings and ISP logs beside the exe; read-only: in memory).
+    pub mode: Mode,
 }
+
+/// What Windows records of any program it runs: said in the Portable chip's tip.
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry, but Windows still records that a program ran (Prefetch, recent-programs lists), where its tray icon goes, and the folder a report was last saved to.";
 
 /// A blocking call the check's worker makes.
 pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
@@ -88,7 +95,7 @@ pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
 impl Services {
     /// The real world; `logs` is the ISP logs' folder. `fetch` is the release-list fetcher:
     /// `main` hands in the exe's `net::fetch_release_list`, and is the only place that names it.
-    pub fn system(logs: PathBuf, fetch: Fetcher<str, Fetched>) -> Services {
+    pub fn system(mode: Mode, logs: PathBuf, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
         // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
@@ -121,6 +128,7 @@ impl Services {
             inspect: Arc::new(move |installed: &bool| crate::trust::inspect_from(started, &crate::trust::own_exe(), *installed)),
             fetch,
             release: Release::this(),
+            mode,
         }
     }
 }
@@ -334,12 +342,18 @@ impl App {
         let prefs_pending = Arc::new(AtomicUsize::new(0));
         let prefs_tx = prefs_writer(store.clone(), prefs_pending.clone());
         let writer = LogWriter::new(svc.manual, svc.clock.clone());
-        // The ISP log keeps up to 7 days: the logs of hosts no longer traced, last written
-        // longer ago than that, go now, on the log's own thread before its first write.
-        let (logs, now) = (svc.logs.clone(), (svc.clock)());
-        writer.run(move |_| {
-            logfile::prune(&logs, now);
-        });
+        if matches!(svc.mode, Mode::ReadOnly { .. }) {
+            // A portable copy whose folder cannot be written: the ISP log is read where it is and
+            // its new minutes kept in memory until the window closes; nothing is pruned.
+            writer.run(|disk| disk.keep_in_memory());
+        } else {
+            // The ISP log keeps up to 7 days: the logs of hosts no longer traced, last written
+            // longer ago than that, go now, on the log's own thread before its first write.
+            let (logs, now) = (svc.logs.clone(), (svc.clock)());
+            writer.run(move |_| {
+                logfile::prune(&logs, now);
+            });
+        }
         let app = Rc::new(App {
             ui: ui.as_weak(),
             svc,
@@ -371,9 +385,17 @@ impl App {
         ui.set_toasts(ModelRc::from(app.toasts.clone()));
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line. VibeTrace has no portable mode: it is always installed.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(s(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.svc.mode.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
+        // The Portable chip, and where a portable copy keeps its settings and ISP logs.
+        ui.set_portable(app.svc.mode.portable());
+        let data = app.svc.mode.dir().map(|d| crate::text::clean_max(&d.join(crate::portable::DATA).to_string_lossy(), 2048)).unwrap_or_default();
+        ui.set_portable_tip(s(match &app.svc.mode {
+            Mode::Portable { .. } => format!("Settings and ISP logs are kept in {data}. {PORTABLE_TRACE}"),
+            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and new ISP log minutes are kept until VibeTrace closes. {PORTABLE_TRACE}"),
+            Mode::Installed => String::new(),
+        }));
         app.wire(ui);
         // Windows ending the session (a restart for updates with the window on the desktop,
         // or in the tray): the log's last minute and an open outage's "still out" first.
@@ -387,6 +409,9 @@ impl App {
         app.rebuild();
         if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
+        }
+        if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
+            app.toast("Portable, read-only: settings and ISP logs will not be kept.", ToastKind::Info, None);
         }
         ui.invoke_focus_target();
         app
@@ -1434,8 +1459,8 @@ impl App {
         self.st.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.svc.inspect.clone(), self.svc.fetch.clone(), self.svc.release.clone());
-        // VibeTrace has no portable mode: it is always installed, so the uninstaller is checked too.
-        let installed = true;
+        // Installed: the uninstaller and the command line are checked too; portable: the exe alone.
+        let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.
@@ -1579,7 +1604,7 @@ impl App {
         ui.set_responders_more(s(frame.responders_more));
         ui.set_events_title(s(frame.events_title));
         ui.set_table_note(s(frame.table_note));
-        ui.set_status_left(s(frame.status));
+        ui.set_status_left(s(if self.svc.mode.portable() && !frame.status.is_empty() { format!("Portable · {}", frame.status) } else { frame.status }));
         ui.set_status_warn(frame.status_warn);
         ui.set_status_right(s(frame.status_right));
         ui.set_running(frame.running);

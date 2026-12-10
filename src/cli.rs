@@ -336,9 +336,13 @@ pub struct Services {
     pub from_local: fn(&WallClock) -> Option<i64>,
     /// The CSV separators `--report x.csv` writes with: the user's locale, as the window's report.
     pub csv_format: fn() -> CsvFormat,
-    /// The app's folders (`folders`): run files go to `local_data\runs`; nothing is written into
-    /// either but the run machinery's own files.
+    /// The app's folders (`folders`): run files (and a run's ISP log side files) go to
+    /// `local_data\runs`; nothing is written into either but the run machinery's own files.
     pub paths: crate::host::Paths,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+    /// A portable copy's exe folder: its `VibeTrace-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
     pub spawn: Spawn,
     /// Whether the process of this id, started then (ms since 1970, when known), still runs.
     pub alive: Box<dyn Fn(u32, Option<i64>) -> bool>,
@@ -359,7 +363,8 @@ pub struct Services {
 
 impl Services {
     /// The real services: Windows' ICMP API and resolver, the system clocks, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
+        let Home { paths, also, portable } = home;
         let elevated = guard::elevation();
         Services {
             net: Arc::new(crate::icmp::Icmp),
@@ -374,6 +379,8 @@ impl Services {
             from_local: local_to_unix,
             csv_format: crate::host::csv_format,
             paths,
+            also,
+            portable,
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             probe: Box::new(guard::probe),
@@ -490,19 +497,42 @@ pub fn local_to_unix(w: &WallClock) -> Option<i64> {
     Some((t / 10_000) as i64 - 11_644_473_600_000)
 }
 
-/// The app's own folders, as the window has them, named without Windows opening them
-/// (`host::paths_unverified`; judged by `cli_guard::on_this_pc` before anything opens them), or a dev home's
-/// in a dev-hooks build with VIBETRACE_DEV_HOME set, as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+/// Where the window keeps its folders, as the command line takes them.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders: the profile's, a portable copy's beside its exe, or a dev home's.
+    pub paths: crate::host::Paths,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+}
+
+/// The app's own folders, as the window takes them: the profile's, named without Windows opening
+/// them (`host::paths_unverified`; judged by `cli_guard::on_this_pc` before anything opens them),
+/// or a portable copy's beside the exe (a `portable` file there, or a removable disk:
+/// `portable::has_marker`, `portable::on_removable`, decided without the window's `detect`, which
+/// writes a probe file), or a dev home's in a dev-hooks build with VIBETRACE_DEV_HOME set, as the
+/// window's `main` takes it.
+pub fn folders() -> Home {
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
+    let dir = exe.parent().map(Path::to_path_buf);
+    let portable = dir.as_deref().filter(|d| crate::portable::has_marker(d) || crate::portable::on_removable(&exe)).map(Path::to_path_buf);
+    let beside = dir.as_deref().map(crate::portable::paths);
     #[allow(unused_mut)]
-    let mut p = crate::host::paths_unverified();
+    let mut home = match portable {
+        Some(d) => Home { paths: crate::portable::paths(&d), also: vec![installed.config, installed.local_data], portable: Some(d) },
+        None => Home { paths: installed, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default(), portable: None },
+    };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBETRACE_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBETRACE_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, also: Vec::new(), portable: None };
     }
-    p
+    home
 }
+
 
 /// What the shared run machinery needs from VibeTrace: its error type, its path rule and reader,
 /// its waits and its copy.
@@ -724,6 +754,15 @@ fn body(call: &Call, svc: &Services) -> Outcome<J> {
     if !(p.name() == "run" && p.started_by().is_none()) && !guard::on_this_pc(&svc.paths.local_data) {
         return Outcome::fail(profile_off_pc());
     }
+    // A fresh portable copy whose window never ran has no VibeTrace-data yet: it is made right before
+    // the first write (a background run's files). A failure is left to the writer, which then
+    // refuses in its own words (a write-protected stick).
+    if p.name() == "run"
+        && p.started_by().is_some()
+        && let Some(dir) = &svc.portable
+    {
+        let _ = crate::portable::make_data_root(dir);
+    }
     let r = match (p.name(), p.started_by()) {
         ("run", None) => return run_now(call, svc),
         ("run", Some(CHILD)) => return detached(call, svc),
@@ -758,9 +797,12 @@ impl Places for Services {
     }
 }
 
-/// VibeTrace's own folders: settings and local data.
+/// VibeTrace's own folders: settings and local data, and the other place the window's folders
+/// could be (installed or portable).
 fn own_folders(svc: &Services) -> Vec<PathBuf> {
-    vec![svc.paths.config.clone(), svc.paths.local_data.clone()]
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    own
 }
 
 /// The folders nothing is written into: VibeTrace's own that are on this PC, and when elevated the

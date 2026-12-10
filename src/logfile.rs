@@ -263,6 +263,9 @@ pub struct Disk {
     files: HashMap<PathBuf, FileState>,
     status: Arc<Mutex<Status>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// Nothing is written (a portable copy on a stick that cannot be written): the files are read
+    /// as they are, and new lines wait in memory (`pending`) until the window closes.
+    memory: bool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -276,6 +279,11 @@ impl Disk {
             s.spell += 1;
         }
         s.problem = why;
+    }
+
+    /// From now on nothing is written: the files are read, new lines kept in memory.
+    pub fn keep_in_memory(&mut self) {
+        self.memory = true;
     }
 
     /// Queue `lines` for `path` and write what waits.
@@ -369,6 +377,10 @@ impl Disk {
     /// Write what waits for `path`: check the file (whole the first time, or when it changed
     /// behind our back), append, and keep the ring.
     pub fn flush(&mut self, path: &Path) {
+        // Kept in memory only: what waits stays queued (a report reads it with the file).
+        if self.memory {
+            return;
+        }
         let now = (self.clock)();
         let fresh = match self.files.get(path) {
             None => return,
@@ -521,7 +533,7 @@ pub struct LogWriter {
 impl LogWriter {
     pub fn new(inline: bool, clock: Arc<dyn Fn() -> u64 + Send + Sync>) -> LogWriter {
         let status = Arc::new(Mutex::new(Status::default()));
-        let disk = Disk { files: HashMap::new(), status: status.clone(), clock };
+        let disk = Disk { files: HashMap::new(), status: status.clone(), clock, memory: false };
         if inline {
             return LogWriter { tx: None, inline: Some(Mutex::new(disk)), status };
         }

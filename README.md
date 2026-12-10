@@ -25,7 +25,17 @@ native Slint interface, with no browser engine inside: one small exe.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
   two exes, the licence files, the shortcut and that entry, and leaves your settings and log where
   they are: `%APPDATA%\com.tedkj.vibetrace` and `%LOCALAPPDATA%\com.tedkj.vibetrace`, with the
-  command line's runs in it.
+  command line's runs in it. A `VibeTrace-data` folder beside the exe stays too, and the uninstaller
+  says where it is.
+- Run from a USB stick (or with a file named `portable` next to the exe) it keeps all of that in
+  `VibeTrace-data` beside the exe instead: settings in `config`, the ISP logs and the run files in
+  `local`. Nothing goes to the PC's profile or registry then, but Windows still records that a
+  program ran (Prefetch, recent-programs lists), where its tray icon goes, and the folder a report
+  was last saved to. The ISP logs name the network interface of each PC they were made on. On a
+  stick formatted FAT32 or exFAT the 7 days are counted in each PC's local time, so they can be a
+  few hours off after a trip. Pulling the stick out while VibeTrace logs from the tray loses the
+  minutes it had not written yet. A stick that cannot be written keeps the settings and logs it has,
+  and changes and new log minutes last until VibeTrace closes.
 
 ## What it connects to
 
@@ -171,6 +181,11 @@ Get-FileHash .\VibeTrace_0.2.4_x64-setup.exe
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
+
+There is a portable copy too, `VibeTrace_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibeTrace.exe`; it keeps what it saves in `VibeTrace-data` next to the exe. Its SHA-256 is
+in `SHA256SUMS.txt` as well.
 
 ## Building from source
 
