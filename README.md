@@ -101,7 +101,7 @@ A real run, trimmed where it says `...`:
 > VibeTrace-cli.exe run 1.1.1.1 --for 10s
 {
   "app": "vibetrace",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "contract": 2,
   "elevated": false,
   "command": "run",
@@ -176,7 +176,7 @@ Kenneth Johansen" (right-click the file, Properties, Digital Signatures). Compar
 `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeTrace_0.2.4_x64-setup.exe
+Get-FileHash .\VibeTrace_0.2.5_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
