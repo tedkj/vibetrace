@@ -393,7 +393,13 @@ impl App {
         let data = app.svc.mode.dir().map(|d| crate::text::clean_max(&d.join(crate::portable::DATA).to_string_lossy(), 2048)).unwrap_or_default();
         ui.set_portable_tip(s(match &app.svc.mode {
             Mode::Portable { .. } => format!("Settings and ISP logs are kept in {data}. {PORTABLE_TRACE}"),
-            Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and new ISP log minutes are kept until VibeTrace closes. {PORTABLE_TRACE}"),
+            // Read-only by a link at the data folder or right under it, though it can be written:
+            // the tip names the link instead of saying the folder cannot be written. The window
+            // still reads what it finds through the link; it only writes nothing there.
+            Mode::ReadOnly { dir } => match crate::portable::data_link(dir) {
+                Some(link) => format!("{} is a link, so VibeTrace writes nothing there: changes are kept until VibeTrace closes. {PORTABLE_TRACE}", crate::text::clean_max(&link.to_string_lossy(), 2048)),
+                None => format!("{data} cannot be written: settings and new ISP log minutes are kept until VibeTrace closes. {PORTABLE_TRACE}"),
+            },
             Mode::Installed => String::new(),
         }));
         app.wire(ui);
@@ -407,7 +413,10 @@ impl App {
         }));
         app.show_prefs();
         app.rebuild();
-        if app.store.broken() {
+        // A store that never writes keeps nothing aside: no promise of a file it will not make.
+        if app.store.broken() && app.store.is_memory_only() {
+            app.toast("prefs.json could not be read: the settings are back to their defaults, and the file is left as it is.", ToastKind::Error, None);
+        } else if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
         }
         if matches!(app.svc.mode, Mode::ReadOnly { .. }) {
