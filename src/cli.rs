@@ -2132,7 +2132,9 @@ impl<'a> Tracer<'a> {
             .rev()
             .take(self.a.events)
             .map(|e| {
-                let at = self.svc.iso(t.started_unix as i64 + (e.at_ms + t.origin_ms) as i64);
+                // Dated by the anchor in force then, as the ISP log dates it: an event from before
+                // a sleep stays before it.
+                let at = self.svc.iso(t.unix(e.at_ms + t.origin_ms) as i64);
                 let (kind, from, to, count, ended, status) = match &e.kind {
                     EventKind::RouteChange { from, to } => ("route_change", Some(*from), Some(*to), None, None, None),
                     EventKind::LossBurst { count, ended } => ("loss_burst", None, None, Some(*count), Some(*ended), None),
