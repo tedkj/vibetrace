@@ -940,7 +940,7 @@ impl App {
         let known = self.resolver.known.lock().unwrap();
         let path = view::path(&t, &known, st.prefs.names);
         let mtu = st.mtu.as_ref().map(|m| m.run.state.lock().unwrap().clone());
-        let c = Context { trace: &t, path: &path, known: &known, names: st.prefs.names, asn: st.prefs.asn, ran_ms: ran.saturating_sub(t.origin_ms), mtu: mtu.as_ref() };
+        let c = Context { trace: &t, path: &path, known: &known, names: st.prefs.names, asn: st.prefs.asn, ran_ms: ran.saturating_sub(t.origin_ms), mtu: mtu.as_ref(), local: &*self.svc.local };
         Some(if csv { report::csv(&c, &(self.svc.csv_format)()) } else { report::text(&c) })
     }
 
@@ -1761,7 +1761,7 @@ impl App {
                 rows.push((
                     e.at_ms + t.origin_ms,
                     EventRow {
-                        time: s(t.started.time_after(e.at_ms + t.origin_ms)),
+                        time: s(t.time_of(e.at_ms + t.origin_ms, &*self.svc.local)),
                         text: s(if whole_path { format!("hop {} · {text}", e.hop + 1) } else { text }),
                         danger: matches!(e.kind, EventKind::Unreachable { .. }) || (matches!(e.kind, EventKind::LossBurst { .. }) && counts),
                     },
@@ -1776,7 +1776,7 @@ impl App {
                         (None, false) => format!("Outage now {place}"),
                         (None, true) => format!("Outage {place}, still out when the log stopped"),
                     };
-                    rows.push((o.start_ms, EventRow { time: s(t.started.time_after(o.start_ms)), text: s(text), danger: true }));
+                    rows.push((o.start_ms, EventRow { time: s(t.time_of(o.start_ms, &*self.svc.local)), text: s(text), danger: true }));
                 }
                 let public = crate::dnscheck::public_name(t.target.is_ipv6());
                 for (which, who) in [(0, "the system resolver"), (1, public)] {
@@ -1785,7 +1785,7 @@ impl App {
                             Some(e) => format!("DNS: {who} failed for {} ({})", crate::ispreport::dur(e - sp.start_ms), sp.why),
                             None => format!("DNS: {who} failing ({})", sp.why),
                         };
-                        rows.push((sp.start_ms, EventRow { time: s(t.started.time_after(sp.start_ms)), text: s(text), danger: which == 0 }));
+                        rows.push((sp.start_ms, EventRow { time: s(t.time_of(sp.start_ms, &*self.svc.local)), text: s(text), danger: which == 0 }));
                     }
                 }
             }

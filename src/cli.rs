@@ -2205,7 +2205,8 @@ impl<'a> Tracer<'a> {
         let path = view::path(&t, &known, self.a.names_on());
         let mtu = self.mtu.as_ref().map(|m| m.state.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let ran = (self.last_ms - self.from_ms).max(0) as u64;
-        let c = crate::report::Context { trace: &t, path: &path, known: &known, names: self.a.names_on(), asn: self.a.asn, ran_ms: ran, mtu: mtu.as_ref() };
+        let local = |ms: u64| self.svc.wall(ms.min(i64::MAX as u64) as i64);
+        let c = crate::report::Context { trace: &t, path: &path, known: &known, names: self.a.names_on(), asn: self.a.asn, ran_ms: ran, mtu: mtu.as_ref(), local: &local };
         if csv { crate::report::csv(&c, &(self.svc.csv_format)()).into_bytes() } else { crate::host::clipboard_text(&crate::report::text(&c)).into_bytes() }
     }
 

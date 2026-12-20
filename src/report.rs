@@ -22,6 +22,8 @@ pub struct Context<'a> {
     pub ran_ms: u64,
     /// The path MTU probe of this trace, when one ran.
     pub mtu: Option<&'a crate::mtu::Mtu>,
+    /// The local wall clock at a UTC millisecond (Windows' zone in the app), for the times of day.
+    pub local: &'a dyn Fn(u64) -> crate::trace::WallClock,
 }
 
 /// Hop `i`'s MTU cell text ("" past the probe's reference).
@@ -75,7 +77,7 @@ fn header(c: &Context) -> Vec<(&'static str, String)> {
         ("Target", target),
         // After a Reset the statistics cover only the time since it.
         ("Started", if t.origin_ms > 0 {
-            format!("{}, statistics since {}, ran {}", t.started.stamp(), t.started.time_after(t.origin_ms), view::elapsed(c.ran_ms))
+            format!("{}, statistics since {}, ran {}", t.started.stamp(), t.time_of(t.origin_ms, c.local), view::elapsed(c.ran_ms))
         } else {
             format!("{}, ran {}", t.started.stamp(), view::elapsed(c.ran_ms))
         }),
@@ -181,7 +183,7 @@ pub fn text(c: &Context) -> String {
         for e in &events[earlier..] {
             out.push_str(&format!(
                 "{}  hop {:<3} {}\n",
-                c.trace.started.time_after(e.at_ms + c.trace.origin_ms),
+                c.trace.time_of(e.at_ms + c.trace.origin_ms, c.local),
                 e.hop + 1,
                 view::event_text(&e.kind, c.trace.target.is_ipv6())
             ));

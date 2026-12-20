@@ -365,6 +365,13 @@ impl Trace {
         unix_at(&self.earlier, self.started_unix, at_ms)
     }
 
+    /// "14:03:11", the local time of day of session time `at_ms`: its moment by the anchor in
+    /// force then, in the zone `local` gives (the app's is Windows' own, daylight saving
+    /// included), so a trace left running over a clock change or a sleep shows the real time.
+    pub fn time_of(&self, at_ms: u64, local: &dyn Fn(u64) -> WallClock) -> String {
+        local(self.unix(at_ms)).time_after(0)
+    }
+
     /// The wall clock says it is `wall` at session time `now_ms` (a sleep the monotonic clock did
     /// not count, a clock set forward): from `now_ms` on, times are dated by it; what came
     /// before keeps its anchor.
