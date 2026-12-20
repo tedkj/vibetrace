@@ -2473,6 +2473,31 @@ fn window_log_name(name: &str) -> Option<(&str, bool)> {
     (!host.is_empty() && host.len() <= 100 && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')).then_some((host, ipv6))
 }
 
+/// The window log `isp-report <arg>` reads, by `read`: the file of exactly that name when there
+/// is one (the name `isp-report` lists it under, as 0.2.5 read it), else the host's as the
+/// window names it now (`logfile::file_name`), else the one 0.2.5 began for this host under its
+/// own name (an IPv6 zone, a long name), as the window carries it on. Err: the name and why it
+/// could not be read (missing: the window's name for the host).
+fn window_log(arg: &str, host: &str, ipv6: bool, read: impl Fn(&str) -> Result<Vec<u8>, guard::ReadRefusal>) -> Result<(String, Vec<u8>), (String, guard::ReadRefusal)> {
+    let listed = format!("{arg} {}.jsonl", if ipv6 { "IPv6" } else { "IPv4" });
+    let name = crate::logfile::file_name(host, ipv6);
+    let first = (listed != name && window_log_name(&listed).is_some()).then_some(listed);
+    for n in first.into_iter().chain([name.clone()]) {
+        match read(&n) {
+            Ok(b) => return Ok((n, b)),
+            Err(guard::ReadRefusal::Missing) => {}
+            Err(e) => return Err((n, e)),
+        }
+    }
+    if let Some(old) = crate::logfile::file_name_025(host, ipv6)
+        && let Ok(b) = read(&old)
+        && crate::logfile::begins_with_run_of(&b, host)
+    {
+        return Ok((old, b));
+    }
+    Err((name, guard::ReadRefusal::Missing))
+}
+
 /// `isp-report [<host or run id>]`: a log's report, or the logs there are.
 fn isp_report(call: &Call, svc: &Services) -> Outcome<J> {
     let p = call.parsed();
@@ -2514,11 +2539,10 @@ fn isp_log_report(arg: &str, call: &Call, svc: &Services) -> Result<Outcome<J>, 
         ("run", shown, bytes)
     } else {
         let host = resolve::clean_target(arg).map_err(|_| late_usage("isp-report", "That is not a run's id, a host name or an address.").with_value(OsStr::new(arg)))?;
-        let name = crate::logfile::file_name(&host, p.flag("--ipv6"));
         let logs = svc.paths.local_data.join("logs");
         let own = guard::own_folder(&svc.paths.local_data, &["logs"], false).map_err(|r| own_walk_refusal(r, &logs))?;
+        let (name, bytes) = window_log(arg, &host, p.flag("--ipv6"), |n| own.read_capped(n, crate::logfile::READ_MAX)).map_err(|(n, r)| log_read_refusal(r, &shown_place(&own.path().join(n), svc)))?;
         let shown = shown_place(&own.path().join(&name), svc);
-        let bytes = own.read_capped(&name, crate::logfile::READ_MAX).map_err(|r| log_read_refusal(r, &shown))?;
         ("window", shown, bytes)
     };
     let now = (svc.now_ms)().max(0) as u64;

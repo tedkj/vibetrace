@@ -1056,7 +1056,7 @@ impl App {
             t.start_log(run, now);
             t.opts
         };
-        let path = self.svc.logs.join(logfile::file_name(&host, ip.is_ipv6()));
+        let path = logfile::log_path(&self.svc.logs, &host, ip.is_ipv6());
         let rec = RunRec {
             v: crate::isplog::LOG_VERSION,
             at,
@@ -1219,7 +1219,7 @@ impl App {
         let (host, ipv6, lines, log_path) = {
             let st = self.st.borrow();
             let Some((host, ip)) = st.current.clone() else { return };
-            let log_path = self.svc.logs.join(logfile::file_name(&host, ip.is_ipv6()));
+            let log_path = logfile::log_path(&self.svc.logs, &host, ip.is_ipv6());
             let mut lines = Vec::new();
             if let (Some(_), Some(sess)) = (&st.log, &st.session) {
                 let now = sess.now_ms();

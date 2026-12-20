@@ -108,6 +108,44 @@ pub fn file_name(host: &str, ipv6: bool) -> String {
     format!("{cut}-{hash:08x} {family}.jsonl")
 }
 
+/// The name 0.2.5 gave a host's log (characters outside `a-z 0-9 . -` as `-`, at most 100, no
+/// hash), when it is not the one `file_name` gives now: a host with an IPv6 zone, a long name,
+/// an underscore.
+pub fn file_name_025(host: &str, ipv6: bool) -> Option<String> {
+    let h: String = host.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' }).take(100).collect();
+    let h = h.trim_matches('.');
+    let h = if h.is_empty() { "target" } else { h };
+    let old = format!("{h} {}.jsonl", if ipv6 { "IPv6" } else { "IPv4" });
+    (old != file_name(host, ipv6)).then_some(old)
+}
+
+/// Whether a log begins with a run of `host` (case aside). Every log begins with its run
+/// record, so a log 0.2.5 kept under a name two hosts could share ("my_nas", "my-nas") is
+/// carried on only by the host it was begun for.
+pub fn begins_with_run_of(bytes: &[u8], host: &str) -> bool {
+    let first = bytes.split(|b| *b == b'\n').find(|l| !l.iter().all(|b| b.is_ascii_whitespace()));
+    let run = first.and_then(|l| std::str::from_utf8(l).ok()).and_then(parse_record);
+    matches!(run, Some(Record::Run(r)) if r.target.to_lowercase() == host.to_lowercase())
+}
+
+/// The window's log of `host` in `dir`: `file_name`'s, or the one 0.2.5 began for this host
+/// under its own name (`file_name_025`) while only that one is there, so its week of log
+/// carries on where it was.
+pub fn log_path(dir: &Path, host: &str, ipv6: bool) -> PathBuf {
+    let new = dir.join(file_name(host, ipv6));
+    let Some(old) = file_name_025(host, ipv6).map(|n| dir.join(n)) else { return new };
+    let missing = matches!(std::fs::symlink_metadata(&new), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    // The entry itself, not what a link points at; only its start is read (the run record).
+    let began_here = || {
+        let mut head = Vec::new();
+        std::fs::File::open(&old).and_then(|f| f.take(64 * 1024).read_to_end(&mut head)).is_ok() && begins_with_run_of(&head, host)
+    };
+    if missing && std::fs::symlink_metadata(&old).is_ok_and(|m| m.file_type().is_file()) && began_here() {
+        return old;
+    }
+    new
+}
+
 /// Delete the ISP logs in `dir` last written more than KEEP_MS before `now` (Unix ms): the log
 /// of a host no longer traced, which no write trims any more. Only files named as `file_name`
 /// names them (`<host> IPv4.jsonl`, `<host> IPv6.jsonl`), never a folder or a link, and never a
