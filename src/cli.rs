@@ -2475,9 +2475,8 @@ fn window_log_name(name: &str) -> Option<(&str, bool)> {
 
 /// The window log `isp-report <arg>` reads, by `read`: the file of exactly that name when there
 /// is one (the name `isp-report` lists it under, as 0.2.5 read it), else the host's as the
-/// window names it now (`logfile::file_name`), else the one 0.2.5 began for this host under its
-/// own name (an IPv6 zone, a long name), as the window carries it on. Err: the name and why it
-/// could not be read (missing: the window's name for the host).
+/// window names it now (`logfile::file_name`). Err: the name and why it could not be read
+/// (missing: the window's name for the host).
 fn window_log(arg: &str, host: &str, ipv6: bool, read: impl Fn(&str) -> Result<Vec<u8>, guard::ReadRefusal>) -> Result<(String, Vec<u8>), (String, guard::ReadRefusal)> {
     let listed = format!("{arg} {}.jsonl", if ipv6 { "IPv6" } else { "IPv4" });
     let name = crate::logfile::file_name(host, ipv6);
@@ -2488,12 +2487,6 @@ fn window_log(arg: &str, host: &str, ipv6: bool, read: impl Fn(&str) -> Result<V
             Err(guard::ReadRefusal::Missing) => {}
             Err(e) => return Err((n, e)),
         }
-    }
-    if let Some(old) = crate::logfile::file_name_025(host, ipv6)
-        && let Ok(b) = read(&old)
-        && crate::logfile::begins_with_run_of(&b, host)
-    {
-        return Ok((old, b));
     }
     Err((name, guard::ReadRefusal::Missing))
 }
