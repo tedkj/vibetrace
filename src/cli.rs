@@ -1748,22 +1748,15 @@ impl IspLog {
         }
     }
 
-    /// `lines` (and any still waiting) written to the file; counted as minutes and outages.
-    /// Past the window's cap the log is trimmed into its next generation. `now_unix`: for the
-    /// ring's sense of "newest".
+    /// `lines` (and any still waiting) written to the file; once written, counted as minutes and
+    /// outages. Past the window's cap the log is trimmed into its next generation. `now_unix`:
+    /// for the ring's sense of "newest".
     fn append(&mut self, lines: Vec<String>, now_unix: u64) {
         use std::io::Write;
         // Full at the cap (the next generation could not be made): counted, never written.
         if self.full {
             self.dropped += lines.len() as u64;
             return;
-        }
-        for l in &lines {
-            if l.starts_with("{\"kind\":\"min\"") {
-                self.rep.minutes += 1;
-            } else if l.starts_with("{\"kind\":\"outage\"") {
-                self.rep.outages += 1;
-            }
         }
         self.pending.extend(lines);
         while self.pending.len() > crate::logfile::QUEUE_LINES {
@@ -1782,7 +1775,15 @@ impl IspLog {
         if f.write_all(buf.as_bytes()).is_err() {
             return;
         }
-        self.held_minutes += self.pending.iter().filter(|l| l.starts_with("{\"kind\":\"min\"")).count() as u64;
+        // Counted only now: a line that waits, or is dropped from the queue, was never written.
+        for l in &self.pending {
+            if l.starts_with("{\"kind\":\"min\"") {
+                self.rep.minutes += 1;
+                self.held_minutes += 1;
+            } else if l.starts_with("{\"kind\":\"outage\"") {
+                self.rep.outages += 1;
+            }
+        }
         self.pending.clear();
         self.mirror.extend_from_slice(buf.as_bytes());
         if self.mirror.len() as u64 > crate::logfile::CAP_BYTES {
