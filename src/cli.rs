@@ -1684,8 +1684,10 @@ fn mtu_plan(t: &Trace) -> Option<Plan> {
 struct IspLog {
     folder: cli_runs::Folder,
     id: String,
-    file: Option<std::fs::File>,
+    /// The generation being written (a file in the app; the tests hand in one that fails).
+    file: Option<Box<dyn crate::logfile::CutBack>>,
     generation: u32,
+    /// What the file holds; its length is where the next write begins.
     mirror: Vec<u8>,
     /// Lines that could not be written yet (tried again with the next minute), at most
     /// `logfile::QUEUE_LINES`; dropped ones are counted.
@@ -1699,7 +1701,8 @@ struct IspLog {
     rep: IspRep,
     /// Minute records the log's file holds now (after a trim, those kept).
     held_minutes: u64,
-    /// The next generation could not be made at the cap: nothing more is written.
+    /// The next generation could not be made at the cap, or a write that failed part way could
+    /// not be cut back: nothing more is written.
     full: bool,
 }
 
@@ -1726,7 +1729,7 @@ impl IspLog {
         let failed = |detail: String| Failure::new("io", "The run's ISP log could not be begun, so the run did not begin.").with_state("isp_failed").with_detail(detail);
         let folder = cli_runs::runs_folder(cfg, true).map_err(|r| failed(r.state.clone().unwrap_or_else(|| r.code.to_string())))?;
         let mut log = IspLog { folder, id: id.to_string(), file: None, generation: 0, mirror: Vec::new(), pending: VecDeque::new(), dropped: 0, next_dns_ms: now_ms, answers: Arc::default(), busy: [Arc::default(), Arc::default()], rep: IspRep::default(), held_minutes: 0, full: false };
-        log.file = Some(log.create(0).map_err(|e| failed(e.word().to_string()))?);
+        log.file = Some(Box::new(log.create(0).map_err(|e| failed(e.word().to_string()))?));
         log.append(vec![Record::Run(rec).line()], 0);
         if !log.pending.is_empty() {
             return Err(failed("the first record could not be written".into()));
@@ -1752,7 +1755,6 @@ impl IspLog {
     /// outages. Past the window's cap the log is trimmed into its next generation. `now_unix`:
     /// for the ring's sense of "newest".
     fn append(&mut self, lines: Vec<String>, now_unix: u64) {
-        use std::io::Write;
         // Full at the cap (the next generation could not be made): counted, never written.
         if self.full {
             self.dropped += lines.len() as u64;
@@ -1772,7 +1774,14 @@ impl IspLog {
             buf.push('\n');
         }
         let Some(f) = self.file.as_mut() else { return };
-        if f.write_all(buf.as_bytes()).is_err() {
+        // As the window's log: a write that fails part way is cut back to where it began, so the
+        // lines written again with the next minute are in the file once, on a line of their own.
+        // When even the cut-back fails, nothing more is written (a minute could be in it twice):
+        // the run goes on and the rest is counted unwritten.
+        if let Err((_, cut)) = crate::logfile::append_at(&mut **f, self.mirror.len() as u64, buf.as_bytes()) {
+            if !cut {
+                self.full = true;
+            }
             return;
         }
         // Counted only now: a line that waits, or is dropped from the queue, was never written.
@@ -1825,7 +1834,7 @@ impl IspLog {
             return;
         };
         let old = self.generation;
-        self.file = Some(f);
+        self.file = Some(Box::new(f));
         self.generation = next;
         self.held_minutes = kept.split(|b| *b == b'\n').filter(|l| l.starts_with(b"{\"kind\":\"min\"")).count() as u64;
         self.mirror = kept;

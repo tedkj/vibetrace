@@ -52,7 +52,7 @@ fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// A file that can be cut back to a length (the tests hand in one that fails half way).
-trait CutBack: std::io::Write + std::io::Seek {
+pub(crate) trait CutBack: std::io::Write + std::io::Seek {
     fn cut_back(&self, len: u64) -> std::io::Result<()>;
 }
 
@@ -64,8 +64,9 @@ impl CutBack for std::fs::File {
 
 /// Write `buf` at `at` (the file's known end). One that fails part way is cut back to `at` on
 /// the same handle, so the queue written again later leaves no record in the file twice. Err:
-/// the write's error, and whether the cut-back worked.
-fn append_at(f: &mut impl CutBack, at: u64, buf: &[u8]) -> Result<(), (std::io::Error, bool)> {
+/// the write's error, and whether the cut-back worked. The window's log and a background run's
+/// (`cli::IspLog`) both write through it.
+pub(crate) fn append_at(f: &mut (impl CutBack + ?Sized), at: u64, buf: &[u8]) -> Result<(), (std::io::Error, bool)> {
     let r = f.seek(std::io::SeekFrom::Start(at)).and_then(|_| f.write_all(buf)).and_then(|_| f.flush());
     r.map_err(|e| (e, f.cut_back(at).is_ok()))
 }
