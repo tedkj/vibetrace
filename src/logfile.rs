@@ -86,12 +86,26 @@ const KEEP_TRIM_MS: u64 = KEEP_MS - 3600 * 1000;
 /// Lines of any kind waiting in memory at most (outages of a flapping line pile up too).
 pub const QUEUE_LINES: usize = 2 * QUEUE_MINUTES;
 
-/// "<host> IPv4.jsonl": characters outside `a-z 0-9 . -` become `-`, at most 100.
+/// "<host> IPv4.jsonl": characters outside `a-z 0-9 . -` become `-`, at most 100. A host that
+/// is not kept as it is (a character replaced, the name cut) gets a short hash of itself at the
+/// end, so two hosts of the same shape ("my_nas" and "my-nas", two names in another script)
+/// never share a log. An IPv6 address keeps its plain name (its ':' as '-'), as before.
 pub fn file_name(host: &str, ipv6: bool) -> String {
-    let h: String = host.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' }).take(100).collect();
+    let low = host.to_ascii_lowercase();
+    let h: String = low.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' }).take(100).collect();
     let h = h.trim_matches('.');
     let h = if h.is_empty() { "target" } else { h };
-    format!("{h} {}.jsonl", if ipv6 { "IPv6" } else { "IPv4" })
+    let address = |s: &str| s.parse::<std::net::Ipv6Addr>().is_ok();
+    // A name typed as an IPv6 address's file name would be ("2001-db8--1") is told apart too.
+    let kept = if address(&low) { true } else { h == low && !address(&h.replace('-', ":")) };
+    let family = if ipv6 { "IPv6" } else { "IPv4" };
+    if kept {
+        return format!("{h} {family}.jsonl");
+    }
+    // FNV-1a of the host (case aside): the same host gets the same name in every version to come.
+    let hash = host.to_lowercase().bytes().fold(0x811c_9dc5u32, |a, b| (a ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    let cut = h[..h.len().min(91)].trim_end_matches('.');
+    format!("{cut}-{hash:08x} {family}.jsonl")
 }
 
 /// Delete the ISP logs in `dir` last written more than KEEP_MS before `now` (Unix ms): the log
