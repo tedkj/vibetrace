@@ -29,7 +29,9 @@ native Slint interface, with no browser engine inside: one small exe.
   says where it is.
 - Run from a USB stick (or with a file named `portable` next to the exe) it keeps all of that in
   `VibeTrace-data` beside the exe instead: settings in `config`, the ISP logs and the run files in
-  `local`. Nothing goes to the PC's profile or registry then, but Windows still records that a
+  `local`. A copy on the drive that holds Windows or your AppData folder is never taken for a
+  stick: only a file named `portable` makes it portable. Nothing goes to the PC's profile or
+  registry then, but Windows still records that a
   program ran (Prefetch, recent-programs lists), where its tray icon goes, and the folder a report
   was last saved to. The ISP logs name the network interface of each PC they were made on. On a
   stick formatted FAT32 or exFAT the 7 days are counted in each PC's local time, so they can be a
