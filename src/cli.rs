@@ -2478,7 +2478,8 @@ fn window_log_name(name: &str) -> Option<(&str, bool)> {
 /// window names it now (`logfile::file_name`). Err: the name and why it could not be read
 /// (missing: the window's name for the host).
 fn window_log(arg: &str, host: &str, ipv6: bool, read: impl Fn(&str) -> Result<Vec<u8>, guard::ReadRefusal>) -> Result<(String, Vec<u8>), (String, guard::ReadRefusal)> {
-    let listed = format!("{arg} {}.jsonl", if ipv6 { "IPv6" } else { "IPv4" });
+    // Case aside, as 0.2.5 read it: the listing names every log in lower case.
+    let listed = format!("{} {}.jsonl", arg.to_ascii_lowercase(), if ipv6 { "IPv6" } else { "IPv4" });
     let name = crate::logfile::file_name(host, ipv6);
     let first = (listed != name && window_log_name(&listed).is_some()).then_some(listed);
     for n in first.into_iter().chain([name.clone()]) {
