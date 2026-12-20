@@ -1877,7 +1877,9 @@ impl<'a> Tracer<'a> {
         let mut trace = Trace::new(ip, &a.host, a.opts, svc.wall(now));
         trace.started_unix = now.max(0) as u64;
         let started = if svc.manual { Session::manual(&*svc.net, trace) } else { Session::start(&*svc.net, trace) };
-        let session = started.map_err(|e| Failure::new("io", "The trace could not start: Windows would not open its ICMP handles.").with_state("cannot_probe").with_detail(e))?;
+        // Windows' ICMP handles that would not open, or a prober thread that could not be
+        // started: the sentence names neither, the detail says which.
+        let session = started.map_err(|e| Failure::new("io", "The trace could not start.").with_state("cannot_probe").with_detail(e))?;
         let isp = match live.filter(|_| a.isp) {
             None => None,
             Some(l) => {
