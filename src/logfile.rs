@@ -108,17 +108,15 @@ pub fn file_name(host: &str, ipv6: bool) -> String {
     format!("{cut}-{hash:08x} {family}.jsonl")
 }
 
-/// Delete the ISP logs in `dir` last written more than KEEP_MS before the newest of them (or
-/// before `now`, Unix ms, when that is earlier): the log of a host no longer traced, which no
-/// write trims any more. Aged against the logs themselves, so a clock a week or more ahead
-/// deletes nothing; the log of a host no longer traced still goes once another log is written.
-/// Only files named as `file_name` names them (`<host> IPv4.jsonl`, `<host> IPv6.jsonl`), never
-/// a folder or a link, and never a file kept aside as damaged. A file whose time is ahead of
-/// `now` (the clock set back) stays, and so does one that cannot be deleted right now (tried
-/// again at the next start). Returns how many went.
+/// Delete the ISP logs in `dir` last written more than KEEP_MS before `now` (Unix ms): the log
+/// of a host no longer traced, which no write trims any more. Only files named as `file_name`
+/// names them (`<host> IPv4.jsonl`, `<host> IPv6.jsonl`), never a folder or a link, and never a
+/// file kept aside as damaged. A file whose time is ahead of `now` (the clock set back) stays,
+/// and so does one that cannot be deleted right now (tried again at the next start). Returns
+/// how many went.
 pub fn prune(dir: &Path, now: u64) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    let mut logs = Vec::new();
+    let mut gone = 0;
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if !(name.ends_with(" IPv4.jsonl") || name.ends_with(" IPv6.jsonl")) {
@@ -130,10 +128,11 @@ pub fn prune(dir: &Path, now: u64) -> usize {
             continue;
         }
         let Some(written) = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64) else { continue };
-        logs.push((e.path(), written));
+        if written.saturating_add(KEEP_MS) < now && std::fs::remove_file(e.path()).is_ok() {
+            gone += 1;
+        }
     }
-    let newest = logs.iter().map(|l| l.1).max().unwrap_or(0).min(now);
-    logs.into_iter().filter(|(p, written)| written.saturating_add(KEEP_MS) < newest && std::fs::remove_file(p).is_ok()).count()
+    gone
 }
 
 /// One line as a record of this version, whatever its time.
