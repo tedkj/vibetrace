@@ -201,35 +201,36 @@ fn hour_of(at: u64, local: &dyn Fn(u64) -> WallClock) -> (u64, u64) {
     (key, start)
 }
 
-/// The log a host's runs go to, as the window names it (`logfile::file_name`), a trailing dot
-/// dropped as it is from what is typed: two targets with the same log are the same host.
-fn log_of(target: &str, ipv6: bool) -> String {
-    crate::logfile::file_name(target.trim_end_matches('.'), ipv6)
+/// A host as a run record names it, with its family: case aside and a trailing dot dropped, as
+/// what is typed is, so two spellings of one host are one host. Not the log's file name: two
+/// hosts can share that ("my_nas" hashed, and a host literally named so).
+fn host_key(target: &str, ipv6: bool) -> (String, bool) {
+    (target.trim_end_matches('.').to_lowercase(), ipv6)
 }
 
 /// The newest run record among the lines (believable at `now`): of `host` (its name and family,
 /// matched as `aggregate` matches it), or of any host (None).
 pub fn newest_run<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, host: Option<(&str, bool)>) -> Option<RunRec> {
-    let want = host.map(|(h, v6)| log_of(h, v6));
+    let want = host.map(|(h, v6)| host_key(h, v6));
     lines
         .into_iter()
         .filter_map(|l| match crate::logfile::parse_line(l, now) {
             Some(Record::Run(r)) => Some(r),
             _ => None,
         })
-        .filter(|r| want.as_ref().is_none_or(|w| *w == log_of(&r.target, r.addr.is_ipv6())))
+        .filter(|r| want.as_ref().is_none_or(|w| *w == host_key(&r.target, r.addr.is_ipv6())))
         .max_by_key(|r| r.at)
 }
 
 /// Add up the log's lines. Lines that are not records (or not believable at `now`) are
 /// counted and skipped; a minute written in two parts (a report mid-minute) adds up.
 /// `host` (its name and family): only its runs, and the minutes and outages after one of them,
-/// count (None: every line). 0.2.5 kept two hosts of the same plain name ("my_nas", "my-nas") in one log, so the
-/// other's runs are left out. Lines before any run record count: a log file always begins with
+/// count (None: every line). 0.2.5 kept two hosts of the same plain name ("my_nas", "my-nas") in one log, and
+/// "my_nas" now shares its hashed log with a host literally named so, so the other's runs are left out. Lines before any run record count: a log file always begins with
 /// one, so these are the window's own lines waiting while the file cannot be read.
 pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: &dyn Fn(u64) -> WallClock, host: Option<(&str, bool)>) -> Data {
     let mut d = Data { dest: HopAgg { hist: vec![0; BUCKETS], ..HopAgg::default() }, ..Data::default() };
-    let want = host.map(|(h, v6)| log_of(h, v6));
+    let want = host.map(|(h, v6)| host_key(h, v6));
     let mut ours = true;
     for line in lines {
         if line.trim().is_empty() {
@@ -240,7 +241,7 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
             continue;
         };
         if let Record::Run(r) = &r {
-            ours = want.as_ref().is_none_or(|w| *w == log_of(&r.target, r.addr.is_ipv6()));
+            ours = want.as_ref().is_none_or(|w| *w == host_key(&r.target, r.addr.is_ipv6()));
         }
         if !ours {
             continue;
