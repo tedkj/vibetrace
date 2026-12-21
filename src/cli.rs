@@ -207,7 +207,7 @@ const STOP: Cmd = Cmd {
 };
 
 const RUNS: Cmd = Cmd {
-    result: "summary; runs [ { id, file, state, stale, from, to, host, address, summary } ]; runs_total; more; skipped (files that are not VibeTrace run files).",
+    result: "summary; runs [ { id, file, state, stale, from, to, host, address, summary } ]; runs_total; more; cut (true when the runs folder holds more files than one listing reads: runs_total is then only a lower bound, and newer runs may be left out); skipped (files that are not VibeTrace run files).",
     ..core::RUNS
 };
 
@@ -3138,15 +3138,29 @@ fn runs(limit: usize, svc: &Services) -> Result<J, Failure> {
         let summary = if run.ended.is_some() { last_save_lost(&summary) } else { summary };
         Some(obj! { "id" => id, "file" => core::lossy_os(shown.as_os_str()).0, "state" => r.state.map(RunState::word), "stale" => stale, "from" => r.from.as_str(), "to" => r.to.as_str(), "host" => r.host.as_str(), "address" => r.address.map(|a| a.to_string()), "summary" => summary })
     })?;
+    Ok(runs_answer(listing, going))
+}
+
+/// `runs`' result from its listing (`going`: the listed runs still going on). A listing cut at
+/// the most entries one listing reads saw only part of the runs folder: its total is a lower
+/// bound and the runs it lists may not be the newest, so the summary says neither as fact.
+fn runs_answer(listing: cli_runs::Listing<J>, going: usize) -> J {
     let skipped = match listing.skipped {
         0 => String::new(),
         1 => ", 1 file skipped (not a VibeTrace run file)".to_string(),
         k => format!(", {k} files skipped (not VibeTrace run files)"),
     };
-    let summary = match (listing.total, listing.rows.len()) {
-        (0, _) => "There are no runs.".to_string(),
-        (_, 0) => format!("No runs listed{skipped}."),
-        (t, n) => format!("{t} run{}; the newest {n} listed, {going} of them going on{skipped}.", if t == 1 { "" } else { "s" }),
+    let s = |t: usize| if t == 1 { "" } else { "s" };
+    let summary = match (listing.total, listing.rows.len(), listing.cut) {
+        (0, _, false) => "There are no runs.".to_string(),
+        (_, 0, false) => format!("No runs listed{skipped}."),
+        (t, n, false) => format!("{t} run{}; the newest {n} listed, {going} of them going on{skipped}.", s(t)),
+        (0, _, true) => format!("No runs were found.{RUNS_CUT}"),
+        (_, 0, true) => format!("No runs listed{skipped}.{RUNS_CUT}"),
+        (t, n, true) => format!("At least {t} run{}; {n} of them listed, {going} of them going on{skipped}.{RUNS_CUT}", s(t)),
     };
-    Ok(J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(listing.total)), ("more", J::from(listing.more)), ("skipped", J::from(listing.skipped))]))
+    J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(listing.total)), ("more", J::from(listing.more)), ("cut", J::from(listing.cut)), ("skipped", J::from(listing.skipped))])
 }
+
+/// What a cut runs listing adds to its summary.
+const RUNS_CUT: &str = " The runs folder holds more files than one listing reads, so not every run was looked at.";
