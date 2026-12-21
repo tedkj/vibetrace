@@ -2543,8 +2543,11 @@ fn isp_log_report(arg: &str, call: &Call, svc: &Services) -> Result<Outcome<J>, 
     crate::logfile::scan(&bytes, now).map_err(|_| Failure::refused("That file is not a VibeTrace ISP log, so it was not read further.", "damaged").with_path(&shown))?;
     let text = String::from_utf8_lossy(&bytes);
     let local = |ms: u64| svc.wall(ms.min(i64::MAX as u64) as i64);
-    let data = crate::ispreport::aggregate(text.lines(), now, &local);
-    let newest = data.runs.iter().max_by_key(|r| r.at);
+    // Reported for the host of its newest run, as it is labelled: a log 0.2.5 shared between
+    // two hosts of the same plain name holds the other's runs too.
+    let newest = crate::ispreport::newest_run(text.lines(), now);
+    let data = crate::ispreport::aggregate(text.lines(), now, &local, newest.as_ref().map(|r| (r.target.as_str(), r.addr.is_ipv6())));
+    let newest = newest.as_ref();
     let target = newest.map(|r| core::clean_name(&resolve::clean_name(&r.target), HOST_CAP)).unwrap_or_else(|| core::clean_name(arg, HOST_CAP));
     let ipv6 = newest.map_or(p.flag("--ipv6"), |r| r.addr.is_ipv6());
     let iso = |ms: u64| svc.iso(ms.min(i64::MAX as u64) as i64);

@@ -1245,7 +1245,7 @@ impl App {
         self.writer.run(move |disk| {
             let (lines, left_out) = disk.read_all(&log_path);
             let now = clock();
-            let data = crate::ispreport::aggregate(lines.iter().map(String::as_str), now, &*local);
+            let data = crate::ispreport::aggregate(lines.iter().map(String::as_str), now, &*local, Some((&host, ipv6)));
             let ctx = crate::ispreport::Ctx { target: &host, ipv6, known: &known, names, local: &*local, now, left_out, dropped };
             let body = if csv { crate::ispreport::csv(&data, &ctx, &fmt) } else { crate::host::clipboard_text(&crate::ispreport::text(&data, &ctx)) };
             let r = write_atomic(&out, body.as_bytes()).map(|_| out.clone()).map_err(|e| e.to_string());

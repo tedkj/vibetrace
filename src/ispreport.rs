@@ -201,10 +201,33 @@ fn hour_of(at: u64, local: &dyn Fn(u64) -> WallClock) -> (u64, u64) {
     (key, start)
 }
 
+/// The log a host's runs go to, as the window names it (`logfile::file_name`), a trailing dot
+/// dropped as it is from what is typed: two targets with the same log are the same host.
+fn log_of(target: &str, ipv6: bool) -> String {
+    crate::logfile::file_name(target.trim_end_matches('.'), ipv6)
+}
+
+/// The newest run record among the lines (believable at `now`).
+pub fn newest_run<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64) -> Option<RunRec> {
+    lines
+        .into_iter()
+        .filter_map(|l| match crate::logfile::parse_line(l, now) {
+            Some(Record::Run(r)) => Some(r),
+            _ => None,
+        })
+        .max_by_key(|r| r.at)
+}
+
 /// Add up the log's lines. Lines that are not records (or not believable at `now`) are
 /// counted and skipped; a minute written in two parts (a report mid-minute) adds up.
-pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: &dyn Fn(u64) -> WallClock) -> Data {
+/// `host` (its name and family): only its runs, and the minutes and outages after one of them,
+/// count (None: every line). 0.2.5 kept two hosts of the same plain name ("my_nas", "my-nas") in one log, so the
+/// other's runs are left out. Lines before any run record count: a log file always begins with
+/// one, so these are the window's own lines waiting while the file cannot be read.
+pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: &dyn Fn(u64) -> WallClock, host: Option<(&str, bool)>) -> Data {
     let mut d = Data { dest: HopAgg { hist: vec![0; BUCKETS], ..HopAgg::default() }, ..Data::default() };
+    let want = host.map(|(h, v6)| log_of(h, v6));
+    let mut ours = true;
     for line in lines {
         if line.trim().is_empty() {
             continue;
@@ -213,6 +236,12 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
             d.skipped += 1;
             continue;
         };
+        if let Record::Run(r) = &r {
+            ours = want.as_ref().is_none_or(|w| *w == log_of(&r.target, r.addr.is_ipv6()));
+        }
+        if !ours {
+            continue;
+        }
         match r {
             Record::Run(r) => d.runs.push(r),
             Record::Outage(mut o) => {
