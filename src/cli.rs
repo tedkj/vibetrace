@@ -2524,28 +2524,35 @@ fn isp_report(call: &Call, svc: &Services) -> Outcome<J> {
 /// window's own words (cleaned) come out.
 fn isp_log_report(arg: &str, call: &Call, svc: &Services) -> Result<Outcome<J>, Failure> {
     let p = call.parsed();
-    let (source, shown, bytes) = if cli_runs::is_id(arg) {
+    let (source, shown, bytes, asked) = if cli_runs::is_id(arg) {
         let cfg = svc.runs_config();
         let f = cli_runs::runs_folder(&cfg, false).map_err(from_refusal)?;
         let name = newest_isp(&f, arg).ok_or_else(|| Failure::new("not_found", "That run has no ISP log (it was not started with --isp, or its files have gone).").with_value(OsStr::new(arg)))?;
         let shown = f.path().map_or_else(|| cfg.dir.join(&name), |d| shown_place(&d.join(&name), svc));
         let bytes = f.read_capped(&name, crate::logfile::READ_MAX).map_err(|r| log_read_refusal(r, &shown))?;
-        ("run", shown, bytes)
+        ("run", shown, bytes, None)
     } else {
         let host = resolve::clean_target(arg).map_err(|_| late_usage("isp-report", "That is not a run's id, a host name or an address.").with_value(OsStr::new(arg)))?;
         let logs = svc.paths.local_data.join("logs");
         let own = guard::own_folder(&svc.paths.local_data, &["logs"], false).map_err(|r| own_walk_refusal(r, &logs))?;
-        let (name, bytes) = window_log(arg, &host, p.flag("--ipv6"), |n| own.read_capped(n, crate::logfile::READ_MAX)).map_err(|(n, r)| log_read_refusal(r, &shown_place(&own.path().join(n), svc)))?;
+        let ipv6 = p.flag("--ipv6");
+        let (name, bytes) = window_log(arg, &host, ipv6, |n| own.read_capped(n, crate::logfile::READ_MAX)).map_err(|(n, r)| log_read_refusal(r, &shown_place(&own.path().join(n), svc)))?;
         let shown = shown_place(&own.path().join(&name), svc);
-        ("window", shown, bytes)
+        // Found by the host's own name, not by the name `isp-report` lists another log under.
+        let asked = (name == crate::logfile::file_name(&host, ipv6)).then_some((host, ipv6));
+        ("window", shown, bytes, asked)
     };
     let now = (svc.now_ms)().max(0) as u64;
     crate::logfile::scan(&bytes, now).map_err(|_| Failure::refused("That file is not a VibeTrace ISP log, so it was not read further.", "damaged").with_path(&shown))?;
     let text = String::from_utf8_lossy(&bytes);
     let local = |ms: u64| svc.wall(ms.min(i64::MAX as u64) as i64);
-    // Reported for the host of its newest run, as it is labelled: a log 0.2.5 shared between
-    // two hosts of the same plain name holds the other's runs too.
-    let newest = crate::ispreport::newest_run(text.lines(), now);
+    // A log 0.2.5 shared between two hosts of the same plain name holds the other's runs too.
+    // A host asked by its own name is reported for its own runs, as the window reports it. A
+    // run's log, a log asked by the name it is listed under, or one the asked host never wrote
+    // to (0.2.5 began it for the other host) is reported for the host of its newest run, as it
+    // is labelled.
+    let own = asked.as_ref().and_then(|(h, v6)| crate::ispreport::newest_run(text.lines(), now, Some((h.as_str(), *v6))));
+    let newest = own.or_else(|| crate::ispreport::newest_run(text.lines(), now, None));
     let data = crate::ispreport::aggregate(text.lines(), now, &local, newest.as_ref().map(|r| (r.target.as_str(), r.addr.is_ipv6())));
     let newest = newest.as_ref();
     let target = newest.map(|r| core::clean_name(&resolve::clean_name(&r.target), HOST_CAP)).unwrap_or_else(|| core::clean_name(arg, HOST_CAP));

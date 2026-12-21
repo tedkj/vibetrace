@@ -207,14 +207,17 @@ fn log_of(target: &str, ipv6: bool) -> String {
     crate::logfile::file_name(target.trim_end_matches('.'), ipv6)
 }
 
-/// The newest run record among the lines (believable at `now`).
-pub fn newest_run<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64) -> Option<RunRec> {
+/// The newest run record among the lines (believable at `now`): of `host` (its name and family,
+/// matched as `aggregate` matches it), or of any host (None).
+pub fn newest_run<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, host: Option<(&str, bool)>) -> Option<RunRec> {
+    let want = host.map(|(h, v6)| log_of(h, v6));
     lines
         .into_iter()
         .filter_map(|l| match crate::logfile::parse_line(l, now) {
             Some(Record::Run(r)) => Some(r),
             _ => None,
         })
+        .filter(|r| want.as_ref().is_none_or(|w| *w == log_of(&r.target, r.addr.is_ipv6())))
         .max_by_key(|r| r.at)
 }
 
