@@ -24,6 +24,8 @@ pub struct HopView {
     pub as_name: String,
     pub sent: u32,
     pub received: u32,
+    /// How many of `received` said the destination cannot be reached: no answer from it.
+    pub unreachables: u32,
     pub loss: f64,
     pub last: Option<f64>,
     pub avg: Option<f64>,
@@ -101,6 +103,7 @@ pub fn path(t: &Trace, known: &Known, names: bool) -> PathView {
                 as_name,
                 sent: s.sent,
                 received: s.received,
+                unreachables: h.unreachables,
                 loss: s.loss(),
                 last: ms(s.last_us),
                 avg: s.avg_ms(),
@@ -206,6 +209,7 @@ pub fn verdict(p: &PathView, i: usize) -> String {
     let ref_word = if p.dest.is_some() { "the destination's" } else { "the last hop's" };
     let ref_noun = if p.dest.is_some() { "the destination" } else { "the last hop that answers" };
     match h.class {
+        LossClass::None if h.unreachables > 0 && h.unreachable.is_none() => out.push_str(&format!("{} of {} probes were answered with \"cannot be reached\". ", h.unreachables, h.sent)),
         LossClass::None | LossClass::Silent => out.push_str("No loss. "),
         LossClass::Real => {
             let start = p.loss_start.unwrap_or(i);

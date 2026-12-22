@@ -176,6 +176,8 @@ pub struct Hop {
     run: u32,
     /// The unreachable status this hop reported last (one event per change, not per probe).
     unreachable: Option<u32>,
+    /// How many of its replies said the destination cannot be reached.
+    pub unreachables: u32,
 }
 
 impl Hop {
@@ -327,6 +329,7 @@ impl Trace {
                 let unreachable = if let Kind::Unreachable(s) = kind { Some(s) } else { None };
                 let new_unreachable = unreachable.is_some() && unreachable != hop.unreachable;
                 if unreachable.is_some() {
+                    hop.unreachables += 1;
                     hop.unreachable = unreachable;
                 }
                 if let Some((from, to)) = change {

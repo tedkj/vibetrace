@@ -124,7 +124,7 @@ const WHY_VALUES: &[&str] = &["frag_needed", "silent", "refused", "cache"];
 /// that is none of them.
 const ZONE_VALUES: &[&str] = &["computer", "router", "network", "isp-edge", "isp", "beyond", "past-edge", "destination", ""];
 
-const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, stops_at_ttl (the last hop that answers, when the destination does not: the rest of the way could not be measured; else null), drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, held, outages, unwritten } (with start run --isp only: minute and outage records written to the run's ISP log so far, the minutes the log holds now (fewer once it was trimmed to its newest 12 MB), and records that could not be written; isp-report <run id> makes the report).";
+const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, unreachable_replies (how many of received said the destination cannot be reached), loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, stops_at_ttl (the last hop that answers, when the destination does not: the rest of the way could not be measured; else null), drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, held, outages, unwritten } (with start run --isp only: minute and outage records written to the run's ISP log so far, the minutes the log holds now (fewer once it was trimmed to its newest 12 MB), and records that could not be written; isp-report <run id> makes the report).";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -1124,6 +1124,8 @@ struct HopRow {
     as_lookup: Option<&'static str>,
     sent: u32,
     received: u32,
+    /// How many of `received` said the destination cannot be reached.
+    unreachables: u32,
     /// last, avg, best, worst, stdev, jitter (ms, three decimals).
     rtt: [Option<f64>; 6],
     loss: LossClass,
@@ -1362,6 +1364,7 @@ impl Report {
                 as_name: h.as_name.clone().unwrap_or_default(),
                 sent: h.sent,
                 received: h.received,
+                unreachables: h.unreachables,
                 loss: if h.sent == 0 { 0.0 } else { f64::from(h.sent - h.received) / f64::from(h.sent) },
                 last: h.rtt[0],
                 avg: h.rtt[1],
@@ -1454,6 +1457,7 @@ impl Report {
                     "as_lookup" => h.as_lookup,
                     "sent" => h.sent,
                     "received" => h.received,
+                    "unreachable_replies" => h.unreachables,
                     "loss_pct" => h.loss_pct(),
                     "rtt_ms" => obj! { "last" => last, "avg" => avg, "best" => best, "worst" => worst, "stdev" => stdev, "jitter" => jitter },
                     "loss" => loss_word(h.loss),
@@ -1547,13 +1551,14 @@ impl Report {
         let first = match (p.dest, p.reference) {
             (Some(d), _) => {
                 let h = &self.hops[d];
-                let loss = h.loss_pct().map_or_else(String::new, |l| format!(" ({} loss)", view::loss_text(l / 100.0)));
+                let said = if h.unreachables > 0 { format!(", {} answered with \"cannot be reached\"", h.unreachables) } else { String::new() };
+                let loss = h.loss_pct().map_or_else(String::new, |l| format!(" ({} loss{said})", view::loss_text(l / 100.0)));
                 let latency = match (h.rtt[1], h.rtt[4]) {
                     (Some(avg), sd) if sd.unwrap_or(0.0) <= 0.5f64.max(avg * 0.2) => format!(", steady around {}", view::ms_text(avg)),
                     (Some(avg), Some(sd)) => format!(", {} on average, varying ({} stdev)", view::ms_text(avg), view::ms_text(sd)),
                     _ => String::new(),
                 };
-                lead(format!("{host} answered {} of {} probes at hop {}{loss}{latency}.", h.received, h.sent, d + 1))
+                lead(format!("{host} answered {} of {} probes at hop {}{loss}{latency}.", h.received - h.unreachables, h.sent, d + 1))
             }
             (None, Some(r)) if self.hops[r].unreachable.is_some() => {
                 let w = crate::icmp::words(self.hops[r].unreachable.unwrap_or_default(), self.ipv6());
@@ -1569,7 +1574,7 @@ impl Report {
         match p.loss_start {
             Some(l) if Some(l) == p.reference => s.push_str(&format!(" Loss starts at hop {} ({}), not at the hops before it.", l + 1, addr(l))),
             Some(l) => s.push_str(&format!(" Loss starts at hop {} ({}) and carries to {to}.", l + 1, addr(l))),
-            None if p.dest.is_some_and(|d| self.hops[d].received == self.hops[d].sent) => s.push_str(" No loss on the path."),
+            None if p.dest.is_some_and(|d| self.hops[d].received == self.hops[d].sent && self.hops[d].unreachables == 0) => s.push_str(" No loss on the path."),
             None => {}
         }
         let limited = self.hops.iter().enumerate().filter(|(i, h)| h.loss == LossClass::Limited && Some(*i) != p.reference).count();
@@ -2128,6 +2133,7 @@ impl<'a> Tracer<'a> {
                     as_lookup,
                     sent: h.sent,
                     received: h.received,
+                    unreachables: h.unreachables,
                     rtt: [ms_of(s.last_us), h.avg.map(round3), ms_of(s.best_us), ms_of(s.worst_us), h.stdev.map(round3), h.jitter.map(round3)],
                     loss: h.class,
                     slow: h.slow,
@@ -2837,6 +2843,8 @@ impl HopRow {
         let rtt = [opt_ms(r, "last")?, opt_ms(r, "avg")?, opt_ms(r, "best")?, opt_ms(r, "worst")?, opt_ms(r, "stdev")?, opt_ms(r, "jitter")?];
         let address = opt_addr(v, "address")?;
         let (sent, received) = (u32_of(v, "sent")?, u32_of(v, "received")?);
+        // Not in a run file of 0.2.5 and before: read as none.
+        let unreachables = if v.get("unreachable_replies").is_none() { 0 } else { u32_of(v, "unreachable_replies").filter(|n| *n <= received)? };
         let name_lookup = opt_word(v, "name_lookup", NAME_VALUES)?;
         let as_lookup = opt_word(v, "as_lookup", AS_VALUES)?;
         // A hop with an address has both lookups' words (off when switched off); one with none,
@@ -2859,6 +2867,7 @@ impl HopRow {
             as_lookup,
             sent,
             received,
+            unreachables,
             rtt,
             loss: loss_class(v.get("loss")?.as_str()?)?,
             slow: b(v, "slow")?,
