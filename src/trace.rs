@@ -430,7 +430,7 @@ impl Trace {
             if let Some(x) = log.outages.iter().position(|o| o.id == id) {
                 let o = &mut log.outages[x];
                 let ends = match reply {
-                    Some((_, _, Kind::Echo)) => o.dest || i + 1 == o.ttl as usize,
+                    Some((_, _, Kind::Echo)) => true,
                     Some((_, _, Kind::TtlExpired)) => !o.dest && i + 1 == o.ttl as usize,
                     _ => false,
                 };
