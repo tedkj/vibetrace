@@ -519,7 +519,11 @@ pub fn text(d: &Data, c: &Ctx) -> String {
     out.push_str("\nSummary\n");
     let (os, total) = outages(d);
     if os.is_empty() {
-        out.push_str("  No outages: the destination answered throughout.\n");
+        out.push_str(match d.dest.sent {
+            0 => "  No outages seen, but the destination never answered pings in this log: outages were judged at the last hop that answers, and one beyond it could not be seen.\n",
+            sent if d.dest.recv == sent => "  No outages: the destination answered throughout.\n",
+            _ => "  No outages.\n",
+        });
     } else {
         // When the destination does not answer pings, the last hop that does stood in for it.
         let who = if os.iter().all(|o| o.dest) {
