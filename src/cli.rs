@@ -2115,7 +2115,10 @@ impl<'a> Tracer<'a> {
         let t = self.session.trace.lock().unwrap_or_else(|e| e.into_inner());
         let known = self.resolver.known.lock().unwrap_or_else(|e| e.into_inner());
         let p = view::path(&t, &known, self.a.names_on());
-        let mtu = self.mtu.as_ref().map(|m| (m.state.lock().unwrap_or_else(|e| e.into_inner()).clone(), m.running()));
+        let mtu = self.mtu.as_ref().map(|m| {
+            let running = m.running(); // (it locks the state: not while a copy is being made)
+            (m.state.lock().unwrap_or_else(|e| e.into_inner()).clone(), running)
+        });
         let hops = p
             .hops
             .iter()
