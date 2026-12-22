@@ -225,6 +225,9 @@ pub struct Trace {
     pub earlier: Vec<(u64, u64)>,
     /// Some hop has answered (since the start, resets aside).
     pub answered: bool,
+    /// The destination's hop when it last echoed (since the start, resets aside): kept probed
+    /// while the path ends in an unreachable, so the line coming back is seen.
+    echoed: Option<usize>,
     /// The ISP log, while it runs.
     pub log: Option<LogState>,
     /// Per hop index, its newest outcomes as the log counts them: (session ms, answered; an
@@ -251,6 +254,7 @@ impl Trace {
             started_unix: 0,
             earlier: Vec::new(),
             answered: false,
+            echoed: None,
             log: None,
             recent: Vec::new(),
         }
@@ -315,6 +319,10 @@ impl Trace {
                     hop.kinds.pop_front();
                 }
                 hop.kinds.push_back(kind);
+                if kind == Kind::Echo {
+                    self.echoed = self.dest_hop();
+                }
+                let hop = &mut self.hops[i];
                 let change = hop.responders.reply(from);
                 let unreachable = if let Kind::Unreachable(s) = kind { Some(s) } else { None };
                 let new_unreachable = unreachable.is_some() && unreachable != hop.unreachable;
@@ -567,7 +575,13 @@ impl Trace {
         // An outage under way keeps its reference probed (an unreachable from a router before
         // it would otherwise make the TTLs past that router rest, and the end go unseen).
         let outage_ttl = self.log.as_ref().and_then(|l| l.open.and_then(|id| l.outage(id))).map(|o| o.ttl);
-        self.fatal.is_none() && (self.end_hop().is_none_or(|e| (ttl as usize) <= e + 1) || outage_ttl.is_some_and(|t| ttl <= t))
+        self.fatal.is_none() && (self.end_hop().is_none_or(|e| (ttl as usize) <= e + 1) || outage_ttl.is_some_and(|t| ttl <= t) || self.lost_dest().is_some_and(|d| (ttl as usize) <= d + 1))
+    }
+
+    /// The destination's last known hop, while only an unreachable says where the path ends (a
+    /// router answers for it in an outage).
+    fn lost_dest(&self) -> Option<usize> {
+        self.echoed.filter(|_| self.dest_hop().is_none() && self.end_hop().is_some())
     }
 
     /// The last hop that answers at all (when the path has no end yet).
