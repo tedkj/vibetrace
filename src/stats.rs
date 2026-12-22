@@ -112,6 +112,12 @@ impl Stats {
         (self.timed > 0).then(|| self.mean / 1000.0)
     }
 
+    /// The average of the hop's own answers: None while it only has unreachables, whose times are
+    /// those of the router that sent them.
+    pub fn own_avg_ms(&self) -> Option<f64> {
+        if self.only_unreachable { None } else { self.avg_ms() }
+    }
+
     /// Sample standard deviation (n - 1), 0 for a single reply.
     pub fn stdev_ms(&self) -> Option<f64> {
         match self.timed {

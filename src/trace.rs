@@ -192,7 +192,7 @@ impl Hop {
         self.kinds.iter().rev().find_map(|k| if let Kind::Unreachable(s) = k { Some(*s) } else { None })
     }
     pub fn facts(&self) -> HopFacts {
-        HopFacts { sent: self.stats.sent, received: self.stats.received, avg_ms: self.stats.avg_ms() }
+        HopFacts { sent: self.stats.sent, received: self.stats.received, avg_ms: self.stats.own_avg_ms() }
     }
 }
 
