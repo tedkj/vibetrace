@@ -509,7 +509,9 @@ impl Trace {
     /// in it can still come back.
     pub fn take_minutes(&mut self, now_ms: u64, all: bool) -> Vec<MinRec> {
         let unix_now = self.unix(now_ms);
-        let dest_now = self.dest_hop().map(|d| d as u8 + 1);
+        // In an outage a router answers as unreachable, the destination's last known hop is
+        // still the destination's: its losses are.
+        let dest_now = self.dest_hop().or_else(|| self.lost_dest()).map(|d| d as u8 + 1);
         let grace = self.opts.timeout_ms as u64 + 1000;
         let Some(log) = &mut self.log else { return Vec::new() };
         let mut out = Vec::new();
