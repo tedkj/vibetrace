@@ -309,7 +309,7 @@ impl Trace {
             }
             Outcome::Reply { from, kind, rtt_us } => {
                 let hop = &mut self.hops[i];
-                hop.stats.reply(rtt_us);
+                if matches!(kind, Kind::Unreachable(_)) { hop.stats.unreachable(rtt_us) } else { hop.stats.reply(rtt_us) }
                 hop.run = 0;
                 hop.history.push(Sample { tick, at_ms: at, rtt_us: Some(rtt_us) });
                 if let Some(e) = hop.burst.take()

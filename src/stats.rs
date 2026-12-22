@@ -48,6 +48,10 @@ pub struct Stats {
     pub last_us: Option<u32>,
     pub best_us: Option<u32>,
     pub worst_us: Option<u32>,
+    /// The replies the time figures are made of (`unreachable` is mostly counted only).
+    timed: u32,
+    /// Those are all unreachables: the hop has given no answer of its own yet.
+    only_unreachable: bool,
     mean: f64,
     m2: f64,
     jitter_sum: f64,
@@ -56,8 +60,27 @@ pub struct Stats {
 
 impl Stats {
     pub fn reply(&mut self, rtt_us: u32) {
+        if self.only_unreachable {
+            *self = Stats { sent: self.sent, received: self.received, ..Stats::default() };
+        }
         self.sent += 1;
         self.received += 1;
+        self.time(rtt_us);
+    }
+
+    /// A reply that says the destination cannot be reached: received, but its round trip is that
+    /// of the router that says so, not the hop's. It is timed only while the hop has nothing else.
+    pub fn unreachable(&mut self, rtt_us: u32) {
+        self.sent += 1;
+        self.received += 1;
+        self.only_unreachable |= self.timed == 0;
+        if self.only_unreachable {
+            self.time(rtt_us);
+        }
+    }
+
+    fn time(&mut self, rtt_us: u32) {
+        self.timed += 1;
         if let Some(prev) = self.last_us {
             self.jitter_sum += (rtt_us as f64 - prev as f64).abs();
             self.jitter_n += 1;
@@ -68,7 +91,7 @@ impl Stats {
         // Welford: numerically stable running mean and sum of squared deviations.
         let x = rtt_us as f64;
         let d = x - self.mean;
-        self.mean += d / self.received as f64;
+        self.mean += d / self.timed as f64;
         self.m2 += d * (x - self.mean);
     }
 
@@ -86,12 +109,12 @@ impl Stats {
     }
 
     pub fn avg_ms(&self) -> Option<f64> {
-        (self.received > 0).then(|| self.mean / 1000.0)
+        (self.timed > 0).then(|| self.mean / 1000.0)
     }
 
     /// Sample standard deviation (n - 1), 0 for a single reply.
     pub fn stdev_ms(&self) -> Option<f64> {
-        match self.received {
+        match self.timed {
             0 => None,
             1 => Some(0.0),
             n => Some((self.m2 / (n - 1) as f64).max(0.0).sqrt() / 1000.0),
@@ -99,7 +122,7 @@ impl Stats {
     }
 
     pub fn jitter_ms(&self) -> Option<f64> {
-        match self.received {
+        match self.timed {
             0 => None,
             _ if self.jitter_n == 0 => Some(0.0),
             _ => Some(self.jitter_sum / self.jitter_n as f64 / 1000.0),
