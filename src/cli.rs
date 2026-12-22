@@ -124,7 +124,7 @@ const WHY_VALUES: &[&str] = &["frag_needed", "silent", "refused", "cache"];
 /// that is none of them.
 const ZONE_VALUES: &[&str] = &["computer", "router", "network", "isp-edge", "isp", "beyond", "past-edge", "destination", ""];
 
-const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, held, outages, unwritten } (with start run --isp only: minute and outage records written to the run's ISP log so far, the minutes the log holds now (fewer once it was trimmed to its newest 12 MB), and records that could not be written; isp-report <run id> makes the report).";
+const RUN_RESULT: &str = "summary (the host as given, cut to 60 characters, hop numbers and addresses; never a name from the network; a failed or stopped background run says so first), window { from, to, planned_to, interval_ms } (to: when the trace really ended, or its last saved moment while it goes or after it failed; planned_to: the end --for set), target { host (cleaned as the window's target box cleans it), address, family (4 | 6) }, options { size, max_hops, timeout_ms, names, as, mtu }, started (the probing has begun: false while a background run waits for --from), outcome (of outcome_values; null while a background run goes on, or when it failed), cannot_send (Windows' words when probes could not leave this computer: no route, no IPv6; else null), rounds, destination { reached, ttl, sent, received, loss_pct, avg_ms, verdict (the window's sentence for the destination, or for the last hop that answers when the destination does not; null before any answer) }, judged_against (the hop every other is judged against: the destination, an unreachable end or the last hop that answers; its ttl or null), loss_starts_at (the ttl where real loss begins, or null), no_reply_beyond (a ttl: later hops were probed and never answered; else null), hops [ { ttl, address (null: no reply), name (reverse DNS: the network's own words, cleaned of invisible characters and cut to 253; null when none), name_lookup (of name_lookup_values), as_number, as_name (at most 120 characters), as_lookup (of as_lookup_values), sent, received, loss_pct, rtt_ms { last, avg, best, worst, stdev, jitter }, loss (of loss_values: real is loss carried on to the end; rate_limited is a router answering pings slowly or rarely, the path is fine), slow (answers slower than a later hop: slow to reply, traffic is not delayed), slow_against_ms, unreachable { status, words } (this hop ends the path saying the destination cannot be reached; else null), destination (true at the destination's hop), responders [ { address, name, replies, share_pct } ] (the addresses this hop answered from, at most 16: a load-balanced hop has several), other_replies, verdict (the window's sentence for this hop), mtu { bytes, at_least, inferred, state } (with --mtu, for the hops the scan covers; else null) } ], events [ { at, ttl, kind (of kind_values), from, to, count, ended, status, text } ] (route changes, loss bursts on the path and unreachables, newest first, at most --limit), events_total, more, path_mtu { started, done, probes, bytes (the path MTU: the largest packet, IP bytes, that gets to the last hop), at_least, stops_at_ttl (the last hop that answers, when the destination does not: the rest of the way could not be measured; else null), drops [ { ttl, after_ttl, bytes, above, why (of why_values), from, next_hop_mtu, status, silent_between } ], error } (with --mtu only), isp { minutes, held, outages, unwritten } (with start run --isp only: minute and outage records written to the run's ISP log so far, the minutes the log holds now (fewer once it was trimmed to its newest 12 MB), and records that could not be written; isp-report <run id> makes the report).";
 
 const RUN: Cmd = Cmd {
     name: "run",
@@ -1170,6 +1170,8 @@ struct MtuReport {
     probes: u32,
     bytes: Option<u32>,
     at_least: bool,
+    /// The last hop that answers (its ttl), when the destination does not (`Mtu::stops_at`).
+    stops_at: Option<u64>,
     drops: Vec<DropRow>,
     error: Option<String>,
 }
@@ -1335,7 +1337,7 @@ impl Report {
             silent_tail: false,
             events: Vec::new(),
             events_total: 0,
-            mtu: a.mtu.then(|| MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, drops: Vec::new(), error: None }),
+            mtu: a.mtu.then(|| MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, stops_at: None, drops: Vec::new(), error: None }),
             isp: a.isp.then(IspRep::default),
         }
     }
@@ -1505,7 +1507,7 @@ impl Report {
                     }
                 })
                 .collect::<Vec<J>>();
-            v.push(("path_mtu", obj! { "started" => m.started, "done" => m.done, "probes" => m.probes, "bytes" => m.bytes, "at_least" => m.at_least, "drops" => drops, "error" => m.error.as_deref() }));
+            v.push(("path_mtu", obj! { "started" => m.started, "done" => m.done, "probes" => m.probes, "bytes" => m.bytes, "at_least" => m.at_least, "stops_at_ttl" => m.stops_at, "drops" => drops, "error" => m.error.as_deref() }));
         }
         if let Some(i) = &self.isp {
             v.push(("isp", obj! { "minutes" => i.minutes, "held" => i.held, "outages" => i.outages, "unwritten" => i.unwritten }));
@@ -1617,7 +1619,10 @@ impl MtuReport {
         let at = |d: &DropRow| d.ttl.map_or_else(|| "somewhere".to_string(), |t| format!("hop {t}"));
         let from = |d: &DropRow| d.from.map_or_else(String::new, |a| a.to_string());
         match real.first() {
-            None if self.drops.is_empty() => format!("Path MTU: {v} bytes, the whole way."),
+            None if self.drops.is_empty() => match self.stops_at {
+                Some(t) => format!("Path MTU: {v} bytes {}", crate::mtu::as_far_as(t as usize)),
+                None => format!("Path MTU: {v} bytes, the whole way."),
+            },
             None => format!("Path MTU: {at_least}{v} bytes; Windows already knew it, where it drops is not known."),
             Some(d) => {
                 let how = match d.why {
@@ -2187,7 +2192,7 @@ impl<'a> Tracer<'a> {
             events_total: shown.len() as u64,
             events,
             mtu: self.a.mtu.then(|| match &mtu {
-                None => MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, drops: Vec::new(), error: None },
+                None => MtuReport { started: false, done: false, probes: 0, bytes: None, at_least: false, stops_at: None, drops: Vec::new(), error: None },
                 Some((m, running)) => mtu_report(m, !running),
             }),
             isp: self.isp.as_ref().map(IspLog::rep),
@@ -2256,7 +2261,7 @@ fn mtu_report(m: &Mtu, done: bool) -> MtuReport {
             DropRow { ttl: d.hop.map(|h| h as u64 + 1), after_ttl: d.after.map(|h| h as u64 + 1), bytes: d.size, above: d.above, why, from, next_hop_mtu, status, silent_between: d.silent_between }
         })
         .collect();
-    MtuReport { started: true, done: done || m.done, probes: m.probes, bytes: m.path_mtu(), at_least: m.hops.last().is_some_and(|h| h.at_least), drops, error: m.error.clone() }
+    MtuReport { started: true, done: done || m.done, probes: m.probes, bytes: m.path_mtu(), at_least: m.hops.last().is_some_and(|h| h.at_least), stops_at: m.stops_at().map(|k| k as u64 + 1), drops, error: m.error.clone() }
 }
 
 /// The trace, from `at` (a wait for `--from` first), its `--report` written at the end. The report
@@ -2913,6 +2918,8 @@ impl MtuReport {
             probes: u32_of(v, "probes")?,
             bytes: opt_u32(v, "bytes")?,
             at_least: b(v, "at_least")?,
+            // Not in a run file of 0.2.5 and before: not known, read as null.
+            stops_at: if v.get("stops_at_ttl").is_none() { None } else { opt(v, "stops_at_ttl", |x| x.as_u64().filter(|t| (1..=hops).contains(t)))? },
             drops,
             error: opt(v, "error", |x| x.as_str().filter(|s| mtu_error_ok(s)).map(str::to_string))?,
         })

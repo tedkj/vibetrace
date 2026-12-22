@@ -660,6 +660,12 @@ impl Mtu {
         }
     }
 
+    /// The last hop that answers (its index), when the destination does not and the scan could
+    /// go no further.
+    pub fn stops_at(&self) -> Option<usize> {
+        (!self.plan.dest).then_some(self.plan.reference)
+    }
+
     /// The answer in a sentence (the toast, the report's header line).
     pub fn summary(&self, target: &str) -> String {
         if let Some(e) = &self.error {
@@ -692,11 +698,19 @@ impl Mtu {
         });
         let at_least = if self.hops.last().is_some_and(|h| h.at_least) { "at least " } else { "" };
         match (first, cache) {
-            (None, false) => format!("Path MTU to {target}: {v} bytes, the whole way."),
+            (None, false) => match self.stops_at() {
+                Some(k) => format!("Path MTU to {target}: {v} bytes {}", as_far_as(k + 1)),
+                None => format!("Path MTU to {target}: {v} bytes, the whole way."),
+            },
             (None, true) => format!("Path MTU to {target}: {at_least}{v} bytes; Windows already knew it, where it drops is not known."),
             (Some(f), _) => format!("Path MTU to {target}: {at_least}{v} bytes; {f}.{more}"),
         }
     }
+}
+
+/// The end of the sentence about a scan that got only to hop `ttl` (`Mtu::stops_at`).
+pub fn as_far_as(ttl: usize) -> String {
+    format!("as far as hop {ttl}, the last that answers; the rest of the way to the destination could not be measured.")
 }
 
 /// One probe of the machine on `prober`, no pacing (tests, and the runner below). False when
