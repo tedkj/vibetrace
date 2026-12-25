@@ -166,6 +166,8 @@ pub struct Data {
     pub public: DnsAgg,
     /// The last record of each outage.
     pub outages: BTreeMap<u64, OutageRec>,
+    /// The last logged minute of the run that reported each unresolved outage, in UTC ms.
+    pub open_until: BTreeMap<u64, u64>,
     /// Lines that were not records.
     pub skipped: u32,
 }
@@ -232,6 +234,8 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
     let mut d = Data { dest: HopAgg { hist: vec![0; BUCKETS], ..HopAgg::default() }, ..Data::default() };
     let want = host.map(|(h, v6)| host_key(h, v6));
     let mut ours = true;
+    let mut open = Vec::new();
+    let mut last = 0;
     for line in lines {
         if line.trim().is_empty() {
             continue;
@@ -241,6 +245,11 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
             continue;
         };
         if let Record::Run(r) = &r {
+            // Later runs, including another log of this same host, did not observe this gap.
+            for id in open.drain(..) {
+                d.open_until.insert(id, last);
+            }
+            last = 0;
             ours = want.as_ref().is_none_or(|w| *w == host_key(&r.target, r.addr.is_ipv6()));
         }
         if !ours {
@@ -253,10 +262,14 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
                 o.words = resolve::clean_name(&o.words);
                 o.zone = crate::isplog::Zone::known_code(&resolve::clean_name(&o.zone)).to_string();
                 o.note = o.note.map(|n| resolve::clean_name(&n));
+                if o.end.is_none() {
+                    open.push(o.id);
+                }
                 d.outages.insert(o.id, o);
             }
             Record::Min(m) => {
                 let at = m.at - m.at % 60_000;
+                last = last.max(at + 60_000);
                 d.minutes.insert(at);
                 if m.stepped {
                     d.stepped.insert(at);
@@ -287,6 +300,9 @@ pub fn aggregate<'a>(lines: impl IntoIterator<Item = &'a str>, now: u64, local: 
                 }
             }
         }
+    }
+    for id in open {
+        d.open_until.insert(id, last);
     }
     d
 }
@@ -408,17 +424,17 @@ fn notes(d: &Data) -> HashMap<u8, &'static str> {
 }
 
 /// When an outage ended, as far as the log can say: its end, or (still out when the log
-/// stopped, or now) the end of the log's last minute, never before its start. The bool: it is
+/// stopped, or now) the end of that run's last minute, never before its start. The bool: it is
 /// that lower bound.
-fn ended(d: &Data, o: &OutageRec) -> (u64, bool) {
+pub(crate) fn ended(d: &Data, o: &OutageRec) -> (u64, bool) {
     match o.end {
         Some(e) => (e.max(o.start), false),
-        None => (d.last().unwrap_or(o.start).max(o.start), true),
+        None => (d.open_until.get(&o.id).copied().unwrap_or(o.start).max(o.start), true),
     }
 }
 
 /// The outages in time order, and how long the destination was out in all (an outage with no
-/// end seen counts to the end of the log).
+/// end seen counts to the end of its own run).
 fn outages(d: &Data) -> (Vec<&OutageRec>, u64) {
     let mut v: Vec<&OutageRec> = d.outages.values().collect();
     v.sort_by_key(|o| o.start);
@@ -533,7 +549,7 @@ pub fn text(d: &Data, c: &Ctx) -> String {
         } else {
             "The destination (or, while it did not answer pings, the last hop that does) was"
         };
-        let open = if os.iter().any(|o| o.end.is_none()) { " (one with no end seen counted to the end of the log)" } else { "" };
+        let open = if os.iter().any(|o| o.end.is_none()) { " (outages with no end seen counted to the end of their own run)" } else { "" };
         out.push_str(&format!(
             "  {who} unreachable {}, {} in all ({:.1} % of the logged time){open}.\n",
             plural(os.len(), "time", "times"),

@@ -2587,10 +2587,9 @@ fn isp_log_report(arg: &str, call: &Call, svc: &Services) -> Result<Outcome<J>, 
             "worst_ms" => (h.recv > 0).then(|| ms3(f64::from(h.max) / 1000.0)),
         }
     };
-    let end = data.last().unwrap_or(now);
     let mut outages: Vec<&crate::isplog::OutageRec> = data.outages.values().collect();
     outages.sort_by_key(|o| std::cmp::Reverse(o.start));
-    let length = |o: &crate::isplog::OutageRec| o.end.unwrap_or(end).max(o.start) - o.start;
+    let length = |o: &crate::isplog::OutageRec| crate::ispreport::ended(&data, o).0 - o.start;
     let outage_ms: u64 = outages.iter().map(|o| length(o)).sum();
     let limit = p.number("--limit").map_or(OUTAGES_DEFAULT as usize, |n| n as usize);
     let rows: Vec<J> = outages
