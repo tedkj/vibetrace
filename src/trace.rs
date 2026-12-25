@@ -360,10 +360,7 @@ impl Trace {
         if self.recent.len() <= i {
             self.recent.resize_with(i + 1, VecDeque::new);
         }
-        if self.recent[i].len() == isplog::SEEN {
-            self.recent[i].pop_front();
-        }
-        self.recent[i].push_back((at_ms, answered));
+        crate::stats::push_recent(&mut self.recent[i], isplog::SEEN, (at_ms, answered));
         if self.log.is_some() {
             self.log_probe(i, at_ms, reply, local);
         }

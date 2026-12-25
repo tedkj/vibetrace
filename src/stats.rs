@@ -142,12 +142,20 @@ pub struct History {
     ring: VecDeque<Sample>,
 }
 
+// Grow short histories on demand. The last doubling would leave hundreds of
+// unused samples on every hop for the rest of the trace.
+pub(crate) fn push_recent<T>(ring: &mut VecDeque<T>, limit: usize, value: T) {
+    if ring.len() == limit {
+        ring.pop_front();
+    } else if ring.len() == ring.capacity() && ring.len() > limit / 2 {
+        ring.reserve_exact(limit - ring.len());
+    }
+    ring.push_back(value);
+}
+
 impl History {
     pub fn push(&mut self, s: Sample) {
-        if self.ring.len() == HISTORY {
-            self.ring.pop_front();
-        }
-        self.ring.push_back(s);
+        push_recent(&mut self.ring, HISTORY, s);
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Sample> + ExactSizeIterator {
