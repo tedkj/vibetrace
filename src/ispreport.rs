@@ -86,9 +86,7 @@ impl HopAgg {
 
     /// The address it answered from most.
     pub fn addr(&self) -> Option<IpAddr> {
-        let mut v: Vec<(&IpAddr, &u64)> = self.addrs.iter().collect();
-        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        v.first().map(|x| *x.0)
+        self.addrs.iter().min_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0))).map(|x| *x.0)
     }
 }
 
@@ -175,9 +173,16 @@ pub struct Data {
 impl Data {
     /// The destination's TTL most minutes agree on.
     pub fn dest_ttl(&self) -> Option<u8> {
-        let mut v: Vec<(&u8, &u32)> = self.dest_ttls.iter().collect();
-        v.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        v.first().map(|x| *x.0)
+        self.dest_ttls.iter().min_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0))).map(|x| *x.0)
+    }
+
+    /// Both exports list failures by time, with the system resolver first on a tie.
+    fn dns_spells(&self, ipv6: bool) -> Vec<(&'static str, Spell)> {
+        let mut spells: Vec<_> = self.sys.spells().into_iter().map(|s| ("system resolver", s)).collect();
+        let public = crate::dnscheck::public_name(ipv6);
+        spells.extend(self.public.spells().into_iter().map(|s| (public, s)));
+        spells.sort_by_key(|x| x.1.start);
+        spells
     }
 
     pub fn first(&self) -> Option<u64> {
@@ -691,14 +696,12 @@ pub fn text(d: &Data, c: &Ctx) -> String {
     if !d.sys.checks.is_empty() || !d.public.checks.is_empty() {
         out.push_str("\nDNS checks (ms)\n");
         out.push_str(&format!("  {:<28}  {:>6} {:>6} {:>6} {:>6}\n", "Resolver", "Checks", "Failed", "Avg", "p95"));
-        for (name, a) in [("System resolver".to_string(), &d.sys), (crate::dnscheck::public_name(c.ipv6).to_string(), &d.public)] {
+        for (name, a) in [("System resolver", &d.sys), (crate::dnscheck::public_name(c.ipv6), &d.public)] {
             let t = a.times();
             out.push_str(format!("  {:<28}  {:>6} {:>6} {:>6} {:>6}\n", name, a.checks.len(), a.failed(), ms(t.avg_ms()), ms(t.pct(0.95))).trim_end());
             out.push('\n');
         }
-        let mut spells: Vec<(String, Spell)> = d.sys.spells().into_iter().map(|s| ("system resolver".to_string(), s)).collect();
-        spells.extend(d.public.spells().into_iter().map(|s| (crate::dnscheck::public_name(c.ipv6).to_string(), s)));
-        spells.sort_by_key(|s| s.1.start);
+        let spells = d.dns_spells(c.ipv6);
         if !spells.is_empty() {
             out.push_str("  Failures (to the minute)\n");
             if spells.len() > LIST_MAX {
@@ -818,10 +821,7 @@ pub fn csv(d: &Data, c: &Ctx, f: &CsvFormat) -> String {
     }
     out.push_str("\r\n");
     row(&mut out, &[s("dns_failure_start"), s("dns_failure_end"), s("resolver"), s("checks"), s("why")]);
-    let mut spells: Vec<(&str, Spell)> = d.sys.spells().into_iter().map(|x| ("system resolver", x)).collect();
-    spells.extend(d.public.spells().into_iter().map(|x| (crate::dnscheck::public_name(c.ipv6), x)));
-    spells.sort_by_key(|x| x.1.start);
-    for (who, sp) in spells {
+    for (who, sp) in d.dns_spells(c.ipv6) {
         row(&mut out, &[at(sp.start), sp.end.map(at).unwrap_or_default(), s(who), s(&sp.checks.to_string()), txt(&sp.why)]);
     }
     out
